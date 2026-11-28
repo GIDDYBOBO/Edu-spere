@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import {
   NIGERIAN_STATES,
@@ -11,6 +11,12 @@ import {
   getInstitutionCompleteness,
   inferCategoryFromLevel,
 } from '../services/institutionService';
+import {
+  fetchAllRegistrarAccessRequests,
+  reviewRegistrarAccessRequest,
+  fetchAllChangeProposals,
+  reviewInstitutionChangeProposal,
+} from '../services/firestoreInstitutionService';
 import { resolveImageUrl } from '../lib/media';
 import {
   Institution,
@@ -22,6 +28,8 @@ import {
   Scholarship,
   DataReport,
   UserRole,
+  RegistrarAccessRequest,
+  InstitutionChangeProposal,
 } from '../types';
 import {
   Shield,
@@ -44,11 +52,17 @@ import {
   Database,
   Loader2,
   AlertCircle,
+  PhoneCall,
+  Calendar,
+  UserCheck,
+  FileCheck2,
+  ExternalLink,
 } from 'lucide-react';
 
 type AdminTab =
   | 'overview'
   | 'institutions'
+  | 'registrar_requests'
   | 'academics'
   | 'admissions'
   | 'news'
@@ -73,10 +87,13 @@ export const AdminDashboard: React.FC = () => {
     isSavingInstitution,
     dbError,
     refreshInstitutions,
+    loadVerificationHistory,
+    seedBaselineRegistry,
     news,
     scholarships,
     auditLogs,
     usersList,
+    roleInvites,
     dataReports,
     addInstitution,
     updateInstitution,
@@ -92,46 +109,102 @@ export const AdminDashboard: React.FC = () => {
     addScholarship,
     deleteScholarship,
     updateUserRole,
+    createRoleInvite,
     resolveDataReport,
     currentUser,
-    switchRole,
+    isAuthenticated,
     setIsAuthModalOpen,
     setCurrentTab,
-    isLiveSupabase,
+    isLiveDatabase,
     openInstitutionProfile,
+    showToast,
   } = useApp();
 
   const isSuperAdmin = currentUser.role === 'super_admin';
   const isInstitutionAdmin = currentUser.role === 'institution_admin';
+  const isVerificationAdmin = currentUser.role === 'verification_admin';
   const isEditor = currentUser.role === 'editor';
-  const isAuthorizedAdmin = isSuperAdmin || isInstitutionAdmin || isEditor;
+  // Strictly exclude institution_admin from the central master admin panel; they use the scoped registrar portal only.
+  const isAuthorizedAdmin = isSuperAdmin || isVerificationAdmin || isEditor;
 
   const assignedInstitution = isInstitutionAdmin && currentUser.institutionId
     ? institutions.find((i) => i.id === currentUser.institutionId) || null
     : null;
 
   const scopedInstitutions = isInstitutionAdmin
-    ? institutions.filter((i) => i.id === currentUser.institutionId)
+    ? institutions.filter(
+        (i) =>
+          (currentUser.institutionId && i.id === currentUser.institutionId) ||
+          i.createdBy === currentUser.id
+      )
     : institutions;
 
   const pendingReportsCount = dataReports.filter(
     (r) => r.status === 'pending' || r.status === 'investigating'
   ).length;
 
+  // Registrar Access Applications & Scoped Change Proposals (Super Admin Only)
+  const [accessRequests, setAccessRequests] = useState<RegistrarAccessRequest[]>([]);
+  const [changeProposals, setChangeProposals] = useState<InstitutionChangeProposal[]>([]);
+  const [loadingRequestsTab, setLoadingRequestsTab] = useState(false);
+  const [processingRequestId, setProcessingRequestId] = useState<string | null>(null);
+  const [processingProposalId, setProcessingProposalId] = useState<string | null>(null);
+  const [requestReviewNotes, setRequestReviewNotes] = useState<Record<string, string>>({});
+  const [proposalReviewNotes, setProposalReviewNotes] = useState<Record<string, string>>({});
+  const [previewImageModal, setPreviewImageModal] = useState<string | null>(null);
+
+  const loadRegistrarAndProposalQueues = async () => {
+    if (!isSuperAdmin) return;
+    setLoadingRequestsTab(true);
+    try {
+      const [reqs, props] = await Promise.all([
+        fetchAllRegistrarAccessRequests(),
+        fetchAllChangeProposals(),
+      ]);
+      setAccessRequests(reqs);
+      setChangeProposals(props);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to load registrar requests queue.',
+        'warning'
+      );
+    } finally {
+      setLoadingRequestsTab(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isSuperAdmin) {
+      void loadRegistrarAndProposalQueues();
+    }
+  }, [isSuperAdmin, currentUser.id]);
+
+  const pendingReqCount = accessRequests.filter(
+    (r) => r.status === 'pending_review' || r.status === 'call_scheduled'
+  ).length;
+  const pendingPropCount = changeProposals.filter((p) => p.status === 'pending').length;
+
   const allTabs: { id: AdminTab; label: string; allowed: boolean }[] = [
-    { id: 'overview', label: 'Platform Statistics', allowed: isSuperAdmin || isInstitutionAdmin },
-    { id: 'institutions', label: `Institutions (${scopedInstitutions.length})`, allowed: isSuperAdmin || isInstitutionAdmin },
-    { id: 'academics', label: 'Faculties & Courses', allowed: isSuperAdmin || isInstitutionAdmin },
-    { id: 'admissions', label: 'Admission Cut-offs', allowed: isSuperAdmin || isInstitutionAdmin },
-    { id: 'news', label: `Education News (${news.length})`, allowed: isSuperAdmin || isInstitutionAdmin || isEditor },
+    { id: 'overview', label: 'Platform Statistics', allowed: isSuperAdmin || isVerificationAdmin },
+    { id: 'institutions', label: `Institutions (${scopedInstitutions.length})`, allowed: isSuperAdmin || isVerificationAdmin },
+    {
+      id: 'registrar_requests',
+      label: `Registrar Access & Proposals (${pendingReqCount + pendingPropCount})`,
+      allowed: isSuperAdmin,
+    },
+    { id: 'academics', label: 'Faculties & Courses', allowed: isSuperAdmin },
+    { id: 'admissions', label: 'Admission Cut-offs', allowed: isSuperAdmin },
+    { id: 'news', label: `Education News (${news.length})`, allowed: isSuperAdmin || isEditor },
     { id: 'scholarships', label: `Scholarships (${scholarships.length})`, allowed: isSuperAdmin || isEditor },
     { id: 'reports', label: `Data Reports (${pendingReportsCount} open)`, allowed: isSuperAdmin || isEditor },
     { id: 'users', label: 'User Roles & RBAC', allowed: isSuperAdmin },
-    { id: 'audit', label: `Audit Trail (${auditLogs.length})`, allowed: isSuperAdmin },
+    { id: 'audit', label: `Audit Trail (${auditLogs.length})`, allowed: isSuperAdmin || isVerificationAdmin },
   ];
 
   const permittedTabs = allTabs.filter((t) => t.allowed);
-  const [activeTab, setActiveTab] = useState<AdminTab>(isEditor ? 'news' : 'institutions');
+  const [activeTab, setActiveTab] = useState<AdminTab>(
+    isEditor ? 'news' : isVerificationAdmin ? 'institutions' : 'overview'
+  );
   const effectiveTab: AdminTab = permittedTabs.some((t) => t.id === activeTab)
     ? activeTab
     : (permittedTabs[0]?.id ?? 'institutions');
@@ -148,6 +221,13 @@ export const AdminDashboard: React.FC = () => {
   const [admissionsPage, setAdmissionsPage] = useState(1);
   const adminPageSize = 25;
   const [actionErrorBanner, setActionErrorBanner] = useState<string | null>(null);
+  const [isSeedingBaseline, setIsSeedingBaseline] = useState(false);
+
+  // Role Invite Form State (RBAC Tab)
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState<UserRole>('verification_admin');
+  const [inviteInstId, setInviteInstId] = useState('');
+  const [inviteSubmitting, setInviteSubmitting] = useState(false);
 
   // Form State for 6-Section Adding / Editing Institution
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -156,6 +236,8 @@ export const AdminDashboard: React.FC = () => {
 
   // Details Inspector & Verification Review Modals
   const [inspectingInstId, setInspectingInstId] = useState<string | null>(null);
+  const [inspectedHistory, setInspectedHistory] = useState<import('../types').VerificationRecord[]>([]);
+  const [loadingInspectHistory, setLoadingInspectHistory] = useState(false);
   const [verifyingInstId, setVerifyingInstId] = useState<string | null>(null);
   const [verifyStatus, setVerifyStatus] = useState<VerificationStatus>('verified');
   const [verifySource, setVerifySource] = useState('');
@@ -176,14 +258,12 @@ export const AdminDashboard: React.FC = () => {
 
   // Form State for Faculties & Courses Manager
   const [selectedAcademicInstId, setSelectedAcademicInstId] = useState<string>(
-    currentUser.institutionId || institutions[0]?.id || ''
+    currentUser.institutionId || scopedInstitutions[0]?.id || ''
   );
-  const effectiveAcademicInstId = isInstitutionAdmin && currentUser.institutionId
-    ? currentUser.institutionId
-    : (institutions.some((i) => i.id === selectedAcademicInstId)
-        ? selectedAcademicInstId
-        : institutions[0]?.id || '');
-  const selectedAcademicInst = institutions.find((i) => i.id === effectiveAcademicInstId) || null;
+  const effectiveAcademicInstId = scopedInstitutions.some((i) => i.id === selectedAcademicInstId)
+    ? selectedAcademicInstId
+    : scopedInstitutions[0]?.id || '';
+  const selectedAcademicInst = scopedInstitutions.find((i) => i.id === effectiveAcademicInstId) || null;
 
   const [courseFormData, setCourseFormData] = useState({
     facultyName: '',
@@ -422,7 +502,18 @@ export const AdminDashboard: React.FC = () => {
 
   const validateForm = () => {
     const errors: Record<string, string> = {};
-    if (!formData.name.trim()) errors.name = 'Official institution name is required.';
+    const trimmedName = formData.name.trim();
+    if (!trimmedName) errors.name = 'Official institution name is required.';
+    if (trimmedName) {
+      const duplicate = institutions.find(
+        (i) =>
+          i.id !== editingInstId &&
+          i.name.trim().toLowerCase() === trimmedName.toLowerCase()
+      );
+      if (duplicate) {
+        errors.name = `An institution named "${duplicate.name}" already exists in Cloud Firestore (ID: ${duplicate.id}).`;
+      }
+    }
     if (!formData.state.trim()) errors.state = 'State / FCT is required.';
     if (!formData.lga.trim()) errors.lga = 'Local Government Area (LGA) is required.';
     if (!formData.city.trim()) errors.city = 'City or town is required.';
@@ -541,10 +632,34 @@ export const AdminDashboard: React.FC = () => {
 
   const openVerificationModal = (inst: Institution) => {
     setVerifyingInstId(inst.id);
-    setVerifyStatus(inst.verificationStatus === 'verified' ? 'verified' : 'verified');
+    setVerifyStatus(inst.verificationStatus === 'rejected' ? 'rejected' : 'verified');
     setVerifySource(inst.sourceReference?.name || inst.accreditationBody || '');
     setVerifyNotes(inst.verificationNotes || '');
     setVerifyError(null);
+  };
+
+  const openInspectModal = async (inst: Institution) => {
+    setInspectingInstId(inst.id);
+    setInspectedHistory(inst.verificationHistory || []);
+    setLoadingInspectHistory(true);
+    try {
+      const history = await loadVerificationHistory(inst.id);
+      if (history.length > 0) {
+        setInspectedHistory(history);
+      }
+    } finally {
+      setLoadingInspectHistory(false);
+    }
+  };
+
+  const handleSeedBaseline = async () => {
+    setActionErrorBanner(null);
+    setIsSeedingBaseline(true);
+    const res = await seedBaselineRegistry();
+    setIsSeedingBaseline(false);
+    if (!res.ok && res.error) {
+      setActionErrorBanner(res.error);
+    }
   };
 
   const handleVerifySubmit = async (e: React.FormEvent) => {
@@ -622,12 +737,17 @@ export const AdminDashboard: React.FC = () => {
     );
     if (res.ok) {
       setEditingAdmissionInstId(null);
+    } else {
+      setAdmissionErrors({ submit: res.error || 'Could not save admission cut-off updates.' });
     }
   };
 
-  const handleCourseSubmit = (e: React.FormEvent) => {
+  const handleCourseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!effectiveAcademicInstId) return;
+    if (!effectiveAcademicInstId) {
+      setCourseErrors({ submit: 'No institution record selected or available to attach this programme.' });
+      return;
+    }
     const errs: Record<string, string> = {};
     if (!courseFormData.facultyName.trim()) errs.facultyName = 'Faculty / School name is required.';
     if (!courseFormData.departmentName.trim()) errs.departmentName = 'Department name is required.';
@@ -637,7 +757,7 @@ export const AdminDashboard: React.FC = () => {
       return;
     }
 
-    addCourseToInstitution(
+    const res = await addCourseToInstitution(
       effectiveAcademicInstId,
       courseFormData.facultyName,
       courseFormData.departmentName,
@@ -651,11 +771,15 @@ export const AdminDashboard: React.FC = () => {
       }
     );
 
-    setCourseFormData((prev) => ({
-      ...prev,
-      courseName: '',
-    }));
-    setCourseErrors({});
+    if (res.ok) {
+      setCourseFormData((prev) => ({
+        ...prev,
+        courseName: '',
+      }));
+      setCourseErrors({});
+    } else {
+      setCourseErrors({ submit: res.error || 'Could not save academic programme.' });
+    }
   };
 
   const handleNewsSubmit = (e: React.FormEvent) => {
@@ -734,36 +858,54 @@ export const AdminDashboard: React.FC = () => {
 
   if (!isAuthorizedAdmin) {
     return (
-      <div className="min-h-screen bg-slate-100 py-16 px-4">
-        <div className="max-w-xl mx-auto bg-white border border-slate-200 rounded-2xl p-8 shadow-sm text-center space-y-4">
+      <div className="w-full py-10 sm:py-16">
+        <div className="max-w-xl mx-auto bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm text-center space-y-4">
           <div className="w-14 h-14 rounded-full bg-red-50 text-red-600 flex items-center justify-center mx-auto">
             <AlertTriangle className="w-7 h-7" />
           </div>
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <h2 className="text-xl font-bold text-slate-900">
-              Access Denied: Administrative Clearance Required
+              {isInstitutionAdmin
+                ? 'Scoped Institutional Portal Required'
+                : 'Restricted Administrative Area'}
             </h2>
             <p className="text-xs text-slate-600 leading-relaxed">
-              You are currently browsing as <strong>{currentUser.fullName}</strong> ({currentUser.role.replace('_', ' ')}).
-              Access to this registry management dashboard requires verified{' '}
-              <strong>Super Administrator</strong>, <strong>Institution Administrator</strong>, or{' '}
-              <strong>Editorial Staff</strong> clearance.
+              {isInstitutionAdmin ? (
+                <>
+                  You are verified as a school registrar for{' '}
+                  <strong>{assignedInstitution?.name || 'your assigned institution'}</strong>. Central
+                  platform administration is restricted to master registry administrators. Use your
+                  dedicated school portal to stage updates for your institution only.
+                </>
+              ) : isAuthenticated ? (
+                <>
+                  Signed in as <strong>{currentUser.fullName}</strong> ({currentUser.email}). This
+                  section is strictly restricted to authorized central registry administrators.
+                </>
+              ) : (
+                <>
+                  This administrative console is strictly restricted to authorized central registry
+                  administrators.
+                </>
+              )}
             </p>
           </div>
           <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-2.5">
-            <button
-              onClick={() => setIsAuthModalOpen(true)}
-              className="w-full sm:w-auto px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold transition-colors shadow-sm inline-flex items-center justify-center gap-1.5"
-            >
-              <LogIn className="w-3.5 h-3.5 text-teal-400" />
-              <span>Sign In as Administrator</span>
-            </button>
-            {!isLiveSupabase && (
+            {isInstitutionAdmin ? (
               <button
-                onClick={() => switchRole('super_admin')}
-                className="w-full sm:w-auto px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-lg text-xs font-semibold transition-colors shadow-sm"
+                onClick={() => setCurrentTab('registrar_portal')}
+                className="w-full sm:w-auto px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-lg text-xs font-semibold transition-colors shadow-sm inline-flex items-center justify-center gap-1.5"
               >
-                Demo: Super Admin Persona
+                <Shield className="w-3.5 h-3.5" />
+                <span>Open Your Scoped School Registrar Portal</span>
+              </button>
+            ) : (
+              <button
+                onClick={() => setIsAuthModalOpen(true)}
+                className="w-full sm:w-auto px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold transition-colors shadow-sm inline-flex items-center justify-center gap-1.5"
+              >
+                <LogIn className="w-3.5 h-3.5 text-teal-400" />
+                <span>{isAuthenticated ? 'Switch Google Account' : 'Sign In with Google'}</span>
               </button>
             )}
             <button
@@ -785,8 +927,18 @@ export const AdminDashboard: React.FC = () => {
     ? institutions.find((i) => i.id === verifyingInstId) || null
     : null;
 
+  const totalCount = scopedInstitutions.length;
   const activeCount = scopedInstitutions.filter((i) => !i.isArchived && i.publicationStatus !== 'archived').length;
   const publishedCount = scopedInstitutions.filter((i) => !i.isArchived && i.publicationStatus === 'published').length;
+  const pendingVerificationOnlyCount = scopedInstitutions.filter(
+    (i) => !i.isArchived && i.verificationStatus === 'pending_verification'
+  ).length;
+  const rejectedCount = scopedInstitutions.filter(
+    (i) => !i.isArchived && i.verificationStatus === 'rejected'
+  ).length;
+  const draftCount = scopedInstitutions.filter(
+    (i) => !i.isArchived && i.verificationStatus === 'draft'
+  ).length;
   const pendingCount = scopedInstitutions.filter(
     (i) => !i.isArchived && (i.verificationStatus === 'draft' || i.verificationStatus === 'pending_verification')
   ).length;
@@ -801,11 +953,11 @@ export const AdminDashboard: React.FC = () => {
   ).length;
 
   return (
-    <div className="min-h-screen bg-slate-100 py-8">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+    <div className="w-full space-y-6">
+      <div className="app-container space-y-6">
 
         {/* Top Admin Header Bar */}
-        <div className="bg-slate-900 text-white rounded-xl p-6 shadow-md border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="bg-slate-900 text-white rounded-2xl p-6 shadow-md border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-400">
               <Shield className="w-4 h-4" />
@@ -814,12 +966,14 @@ export const AdminDashboard: React.FC = () => {
             <h1 className="text-2xl font-bold tracking-tight">
               {isInstitutionAdmin && assignedInstitution
                 ? `${assignedInstitution.name} — Institutional Portal`
-                : isEditor
-                  ? 'Editorial & Data Integrity Desk'
-                  : 'Institution Registry & Lifecycle Governance'}
+                : isVerificationAdmin
+                  ? 'Verification & Charter Review Desk'
+                  : isEditor
+                    ? 'Editorial & Data Integrity Desk'
+                    : 'Institution Registry & Lifecycle Governance'}
             </h1>
             <p className="text-xs text-slate-300">
-              Signed in as <strong className="text-white">{currentUser.fullName}</strong> · Role:{' '}
+              Signed in as <strong className="text-white">{currentUser.fullName}</strong> ({currentUser.email}) · Role:{' '}
               <span className="capitalize text-teal-300">{currentUser.role.replace('_', ' ')}</span>
               {isInstitutionAdmin && assignedInstitution && (
                 <> · Scope: <span className="text-amber-300">{assignedInstitution.acronym || assignedInstitution.name} Only</span></>
@@ -828,17 +982,25 @@ export const AdminDashboard: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {isLiveSupabase && (
+            <button
+              onClick={() => refreshInstitutions()}
+              disabled={isLoadingInstitutions}
+              className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-lg border border-slate-700 transition-colors flex items-center gap-1.5 disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoadingInstitutions ? 'animate-spin' : ''}`} />
+              <span>Sync Firestore</span>
+            </button>
+            {isSuperAdmin && institutions.length < 10 && (
               <button
-                onClick={() => refreshInstitutions()}
-                disabled={isLoadingInstitutions}
-                className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-lg border border-slate-700 transition-colors flex items-center gap-1.5 disabled:opacity-60"
+                onClick={handleSeedBaseline}
+                disabled={isSeedingBaseline}
+                className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-teal-300 text-xs font-semibold rounded-lg border border-teal-700/60 transition-colors flex items-center gap-1.5 disabled:opacity-60"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${isLoadingInstitutions ? 'animate-spin' : ''}`} />
-                <span>Sync PostgreSQL</span>
+                {isSeedingBaseline ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Database className="w-3.5 h-3.5" />}
+                <span>{isSeedingBaseline ? 'Seeding Baseline...' : 'Import Baseline Registry'}</span>
               </button>
             )}
-            {isSuperAdmin && (
+            {(isSuperAdmin || isInstitutionAdmin) && (
               <button
                 onClick={openAddModal}
                 className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5 shadow-sm"
@@ -847,34 +1009,22 @@ export const AdminDashboard: React.FC = () => {
                 <span>Add New Institution</span>
               </button>
             )}
+            <button
+              onClick={() => setIsAuthModalOpen(true)}
+              className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-lg border border-slate-700 transition-colors"
+            >
+              Account / Sign Out
+            </button>
           </div>
         </div>
 
-        {/* Honest Database Configuration / Connection Status Banner */}
-        {!isLiveSupabase && (
-          <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 text-xs text-amber-950 flex items-start gap-3">
-            <Database className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <div className="font-bold">
-                Local Preview Mode Active — Supabase PostgreSQL Credentials Not Configured
-              </div>
-              <p className="text-amber-900 leading-relaxed">
-                Changes currently persist only in browser preview storage (<code className="font-mono bg-amber-100 px-1 rounded">localStorage</code>) and are not written to a remote PostgreSQL database. To enable real PostgreSQL persistence and Row Level Security, set{' '}
-                <code className="font-mono bg-amber-100 px-1 rounded">VITE_SUPABASE_URL</code> and{' '}
-                <code className="font-mono bg-amber-100 px-1 rounded">VITE_SUPABASE_ANON_KEY</code> in{' '}
-                <code className="font-mono bg-amber-100 px-1 rounded">.env</code> and execute{' '}
-                <code className="font-mono bg-amber-100 px-1 rounded">/supabase_schema.sql</code> in your Supabase SQL Editor.
-              </p>
-            </div>
-          </div>
-        )}
-
-        {isLiveSupabase && dbError && (
+        {/* Cloud Firestore Connection / Sync Error Status */}
+        {dbError && (
           <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-xs text-red-900 flex items-center justify-between gap-3">
             <div className="flex items-start gap-2.5">
               <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
               <div>
-                <strong className="block">PostgreSQL Sync Error</strong>
+                <strong className="block">Cloud Firestore Sync Error</strong>
                 <span>{dbError}</span>
               </div>
             </div>
@@ -909,53 +1059,53 @@ export const AdminDashboard: React.FC = () => {
           <div className="space-y-6">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
               <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-1">
-                <span className="text-xs text-slate-500 font-medium">Publicly Published</span>
+                <span className="text-xs text-slate-500 font-medium">Total Institutions</span>
+                <div className="text-2xl font-bold text-slate-900 font-mono tabular-nums">{totalCount}</div>
+                <div className="text-[11px] text-slate-500">{activeCount} active · {archivedCount} archived</div>
+              </div>
+              <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-1">
+                <span className="text-xs text-slate-500 font-medium">Published Institutions</span>
                 <div className="text-2xl font-bold text-emerald-700 font-mono tabular-nums">{publishedCount}</div>
-                <div className="text-[11px] text-slate-500">Live in Explore Schools ({publicInstitutions.length} national)</div>
+                <div className="text-[11px] text-slate-500">Live publicly ({publicInstitutions.length} visible)</div>
               </div>
               <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-1">
-                <span className="text-xs text-slate-500 font-medium">Draft / Pending Review</span>
-                <div className="text-2xl font-bold text-amber-700 font-mono tabular-nums">{pendingCount}</div>
-                <div className="text-[11px] text-slate-500">Awaiting source verification</div>
+                <span className="text-xs text-slate-500 font-medium">Pending Verification</span>
+                <div className="text-2xl font-bold text-amber-700 font-mono tabular-nums">{pendingVerificationOnlyCount}</div>
+                <div className="text-[11px] text-slate-500">Submitted for approval review</div>
               </div>
               <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-1">
-                <span className="text-xs text-slate-500 font-medium">Verified (Unpublished)</span>
-                <div className="text-2xl font-bold text-teal-800 font-mono tabular-nums">{verifiedUnpublishedCount}</div>
-                <div className="text-[11px] text-slate-500">Ready for public release</div>
+                <span className="text-xs text-slate-500 font-medium">Rejected Institutions</span>
+                <div className="text-2xl font-bold text-red-700 font-mono tabular-nums">{rejectedCount}</div>
+                <div className="text-[11px] text-slate-500">Blocked from public directory</div>
               </div>
               <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-1">
-                <span className="text-xs text-slate-500 font-medium">Incomplete Records</span>
-                <div className="text-2xl font-bold text-slate-900 font-mono tabular-nums">{incompleteCount}</div>
-                <div className="text-[11px] text-slate-500">Missing optional/recommended fields</div>
-              </div>
-              <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-1">
-                <span className="text-xs text-slate-500 font-medium">Archived Records</span>
-                <div className="text-2xl font-bold text-slate-500 font-mono tabular-nums">{archivedCount}</div>
-                <div className="text-[11px] text-slate-500">Retained safely out of public view</div>
+                <span className="text-xs text-slate-500 font-medium">Draft Institutions</span>
+                <div className="text-2xl font-bold text-teal-800 font-mono tabular-nums">{draftCount}</div>
+                <div className="text-[11px] text-slate-500">{verifiedUnpublishedCount} verified &amp; ready to publish</div>
               </div>
             </div>
 
             <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
               <h3 className="text-sm font-bold text-slate-900">
-                Supabase PostgreSQL Registry & Governance Architecture
+                Cloud Firestore Registry &amp; Governance Architecture
               </h3>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Defined in <code className="text-teal-800 bg-slate-100 px-1 py-0.5 rounded font-mono">/supabase_schema.sql</code> with normalized tables for institutions, faculties, departments, courses, admission requirements, campus facilities, reviews, verification records, and immutable audit logs. Database triggers and RLS prevent unauthorized verification or publication of unverified records.
+                All institutional records, verification decisions, slug uniqueness locks (<code className="text-teal-800 bg-slate-100 px-1 py-0.5 rounded font-mono">/institution_slugs</code>), and immutable audit logs are persisted in Google Cloud Firestore and protected by server-side <code className="text-teal-800 bg-slate-100 px-1 py-0.5 rounded font-mono">firestore.rules</code>. Only records with <code className="font-mono">verificationStatus == &apos;verified&apos;</code> can be published, and only <code className="font-mono">publicationStatus == &apos;published&apos;</code> records are readable by public visitors.
               </p>
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg text-xs space-y-2">
                 <div className="flex justify-between items-center">
-                  <span className="font-semibold text-slate-800">Connection Status:</span>
-                  <span className={`font-medium ${isLiveSupabase ? 'text-emerald-700' : 'text-amber-700'}`}>
-                    {isLiveSupabase ? 'Connected to Remote Supabase PostgreSQL' : 'Local Preview Mode (.env Supabase keys missing)'}
+                  <span className="font-semibold text-slate-800">Database Connection:</span>
+                  <span className="font-medium text-emerald-700">
+                    {isLiveDatabase ? 'Connected to Cloud Firestore (Persistent Backend)' : 'Connecting...'}
                   </span>
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="font-semibold text-slate-800">Public Visibility Rule:</span>
-                  <span className="font-mono text-slate-600">publication_status = &apos;published&apos; AND is_archived = false</span>
+                  <span className="font-mono text-slate-600">publicationStatus == &apos;published&apos; &amp;&amp; isArchived == false</span>
                 </div>
                 <div className="flex justify-between items-center">
-                  <span className="font-semibold text-slate-800">Lifecycle Enforcement:</span>
-                  <span className="text-slate-600">Scoped RBAC + Supabase RLS + Trigger-Verified Publishing</span>
+                  <span className="font-semibold text-slate-800">Separation of Duties:</span>
+                  <span className="text-slate-600">Institution Admin (Draft/Submit) → Verification Admin (Approve/Reject) → Super Admin (Publish)</span>
                 </div>
               </div>
             </div>
@@ -1028,7 +1178,7 @@ export const AdminDashboard: React.FC = () => {
             </div>
 
             {/* Search & Multi-Faceted Filters */}
-            {isSuperAdmin && (
+            {(isSuperAdmin || isVerificationAdmin || isInstitutionAdmin) && (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 pt-1">
                 <input
                   type="text"
@@ -1061,7 +1211,7 @@ export const AdminDashboard: React.FC = () => {
                   }}
                   className="px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-md text-slate-800"
                 >
-                  <option value="all">All Education Levels</option>
+                  <option value="all">All Institution Types</option>
                   {Object.entries(EDUCATION_LEVEL_LABELS).map(([k, label]) => (
                     <option key={k} value={k}>{label}</option>
                   ))}
@@ -1115,20 +1265,21 @@ export const AdminDashboard: React.FC = () => {
             {isLoadingInstitutions ? (
               <div className="py-12 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
                 <Loader2 className="w-4 h-4 animate-spin text-teal-700" />
-                <span>Loading institution records from PostgreSQL...</span>
+                <span>Loading institution records from Cloud Firestore...</span>
               </div>
             ) : (
               <div className="overflow-x-auto border border-slate-200 rounded-lg">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold uppercase tracking-wider">
                     <tr>
-                      <th className="py-3 px-3">Institution</th>
-                      <th className="py-3 px-3">Classification & State</th>
-                      <th className="py-3 px-3">Verification</th>
-                      <th className="py-3 px-3">Publication</th>
-                      <th className="py-3 px-3">Completeness</th>
-                      <th className="py-3 px-3">Audit Trail</th>
-                      <th className="py-3 px-3 text-right">Lifecycle Actions</th>
+                      <th className="py-3 px-3">Institution Name</th>
+                      <th className="py-3 px-3">Type</th>
+                      <th className="py-3 px-3">State</th>
+                      <th className="py-3 px-3">Ownership</th>
+                      <th className="py-3 px-3">Verification Status</th>
+                      <th className="py-3 px-3">Publication Status</th>
+                      <th className="py-3 px-3">Date Created</th>
+                      <th className="py-3 px-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1153,6 +1304,7 @@ export const AdminDashboard: React.FC = () => {
                                 : inst.commonName && inst.commonName !== inst.name
                                 ? ` · "${inst.commonName}"`
                                 : ''}
+                              {` · ${comp.score}/${comp.total} completeness`}
                             </div>
                             {(inst.isHistorical || inst.operationalStatusNote) && (
                               <div className="text-[10px] text-amber-800 font-medium mt-0.5 line-clamp-1">
@@ -1161,13 +1313,20 @@ export const AdminDashboard: React.FC = () => {
                               </div>
                             )}
                           </td>
-                          <td className="py-3 px-3 text-slate-600">
+                          <td className="py-3 px-3 text-slate-700">
                             <div className="font-medium text-slate-800">
+                              {EDUCATION_LEVEL_LABELS[inst.level] || inst.level}
+                            </div>
+                            <div className="text-[11px] text-slate-400">
                               {INSTITUTION_CATEGORY_LABELS[inst.category] || inst.category}
                             </div>
-                            <div className="text-[11px] text-slate-500">
-                              {inst.ownership} · {inst.city}, {inst.state}
-                            </div>
+                          </td>
+                          <td className="py-3 px-3 text-slate-700">
+                            <div className="font-medium text-slate-800">{inst.state}</div>
+                            <div className="text-[11px] text-slate-400">{inst.city}</div>
+                          </td>
+                          <td className="py-3 px-3 font-medium text-slate-800">
+                            {inst.ownership}
                           </td>
                           <td className="py-3 px-3">
                             <span
@@ -1202,50 +1361,50 @@ export const AdminDashboard: React.FC = () => {
                               {isArch ? 'Archived' : isPub ? 'Published' : 'Unpublished'}
                             </span>
                           </td>
-                          <td className="py-3 px-3">
-                            <div className="font-mono font-semibold text-slate-800">
-                              {comp.score}/{comp.total}
-                            </div>
-                            <div className={`text-[10px] ${comp.isComplete ? 'text-emerald-700' : 'text-amber-700'}`}>
-                              {comp.isComplete ? 'Complete' : `${comp.missingFields.length} missing`}
-                            </div>
-                          </td>
                           <td className="py-3 px-3 text-[11px] text-slate-600">
-                            <div className="font-mono">{inst.lastUpdated}</div>
+                            <div className="font-mono">
+                              {(inst.createdAt || inst.lastUpdated || '').split('T')[0] || '—'}
+                            </div>
                             <div className="text-slate-400 truncate max-w-[140px]">
-                              {inst.updatedByName || inst.createdByName || 'Seed Registry'}
+                              {inst.updatedByName || inst.createdByName || 'Registry'}
                             </div>
                           </td>
                           <td className="py-3 px-3 text-right">
                             <div className="inline-flex flex-wrap items-center justify-end gap-1">
                               <button
-                                onClick={() => setInspectingInstId(inst.id)}
+                                onClick={() => openInspectModal(inst)}
                                 className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded"
                                 title="Inspect details & verification history"
                               >
                                 <Eye className="w-3.5 h-3.5" />
                               </button>
-                              <button
-                                onClick={() => openEditModal(inst)}
-                                className="p-1.5 text-slate-600 hover:text-teal-700 hover:bg-slate-100 rounded"
-                                title="Edit institution"
-                              >
-                                <Edit2 className="w-3.5 h-3.5" />
-                              </button>
-
-                              {!isArch && (inst.verificationStatus === 'draft' || inst.verificationStatus === 'rejected' || inst.verificationStatus === 'unverified') && (
+                              {(isSuperAdmin || isInstitutionAdmin) && (
                                 <button
-                                  disabled={isSavingInstitution}
-                                  onClick={() => handleLifecycleAction(() => submitForVerification(inst.id, inst.sourceReference?.name))}
-                                  className="px-2 py-1 text-[11px] font-semibold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded inline-flex items-center gap-1 disabled:opacity-50"
-                                  title="Submit for Verification"
+                                  onClick={() => openEditModal(inst)}
+                                  className="p-1.5 text-slate-600 hover:text-teal-700 hover:bg-slate-100 rounded"
+                                  title="Edit institution"
                                 >
-                                  <Send className="w-3 h-3" />
-                                  <span>Submit</span>
+                                  <Edit2 className="w-3.5 h-3.5" />
                                 </button>
                               )}
 
-                              {isSuperAdmin && !isArch && (
+                              {(isSuperAdmin || isInstitutionAdmin) &&
+                                !isArch &&
+                                (inst.verificationStatus === 'draft' ||
+                                  inst.verificationStatus === 'rejected' ||
+                                  inst.verificationStatus === 'unverified') && (
+                                  <button
+                                    disabled={isSavingInstitution}
+                                    onClick={() => handleLifecycleAction(() => submitForVerification(inst.id, inst.sourceReference?.name))}
+                                    className="px-2 py-1 text-[11px] font-semibold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded inline-flex items-center gap-1 disabled:opacity-50"
+                                    title="Submit for Verification"
+                                  >
+                                    <Send className="w-3 h-3" />
+                                    <span>Submit</span>
+                                  </button>
+                                )}
+
+                              {(isSuperAdmin || isVerificationAdmin) && !isArch && (
                                 <button
                                   disabled={isSavingInstitution}
                                   onClick={() => openVerificationModal(inst)}
@@ -1314,7 +1473,7 @@ export const AdminDashboard: React.FC = () => {
                     })}
                     {adminInstitutions.length === 0 && (
                       <tr>
-                        <td colSpan={7} className="py-8 text-center text-slate-500">
+                        <td colSpan={8} className="py-8 text-center text-slate-500">
                           No institutions match your current filter or lifecycle view.
                         </td>
                       </tr>
@@ -1376,14 +1535,18 @@ export const AdminDashboard: React.FC = () => {
                 <select
                   value={effectiveAcademicInstId}
                   onChange={(e) => setSelectedAcademicInstId(e.target.value)}
-                  disabled={isInstitutionAdmin}
-                  className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg text-slate-800 font-medium max-w-xs"
+                  disabled={scopedInstitutions.length <= 1}
+                  className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg text-slate-800 font-medium max-w-xs disabled:opacity-70"
                 >
-                  {scopedInstitutions.map((inst) => (
-                    <option key={inst.id} value={inst.id}>
-                      {inst.acronym ? `${inst.acronym} — ${inst.name}` : inst.name}
-                    </option>
-                  ))}
+                  {scopedInstitutions.length === 0 ? (
+                    <option value="">No scoped institutions available</option>
+                  ) : (
+                    scopedInstitutions.map((inst) => (
+                      <option key={inst.id} value={inst.id}>
+                        {inst.acronym ? `${inst.acronym} — ${inst.name}` : inst.name}
+                      </option>
+                    ))
+                  )}
                 </select>
               </div>
 
@@ -1535,11 +1698,19 @@ export const AdminDashboard: React.FC = () => {
                   />
                 </div>
 
+                {courseErrors.submit && (
+                  <p className="text-red-600 text-[11px] bg-red-50 border border-red-200 rounded p-2">
+                    {courseErrors.submit}
+                  </p>
+                )}
+
                 <button
                   type="submit"
-                  className="w-full py-2.5 bg-teal-700 hover:bg-teal-800 text-white font-semibold rounded-lg transition-colors shadow-sm"
+                  disabled={isSavingInstitution || !effectiveAcademicInstId}
+                  className="w-full py-2.5 bg-teal-700 hover:bg-teal-800 text-white font-semibold rounded-lg transition-colors shadow-sm inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
                 >
-                  Save Programme to Institution
+                  {isSavingInstitution && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Save Programme to Institution</span>
                 </button>
               </form>
             </div>
@@ -1595,6 +1766,13 @@ export const AdminDashboard: React.FC = () => {
                       </td>
                     </tr>
                   ))}
+                  {paginatedAdmissionsInstitutions.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-slate-500">
+                        No institutions available in your administrative scope yet.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -1825,94 +2003,210 @@ export const AdminDashboard: React.FC = () => {
 
         {/* TAB 8: USERS & RBAC (SUPER ADMIN ONLY) */}
         {effectiveTab === 'users' && isSuperAdmin && (
-          <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-5">
-            <div>
-              <h3 className="text-base font-bold text-slate-900">
-                User Accounts & Role-Based Access Control (RBAC)
-              </h3>
-              <p className="text-xs text-slate-600">
-                Manage user permissions and assign institutional governance roles. Changes take effect immediately.
-              </p>
+          <div className="space-y-5">
+            <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Pre-Assign Administrative Role Invite by Google Email
+                </h3>
+                <p className="text-xs text-slate-600">
+                  Invite a Verification Administrator or Institution Administrator by their Google email address. When they sign in with Google, their Cloud Firestore RBAC role activates automatically.
+                </p>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!inviteEmail.trim()) return;
+                  setInviteSubmitting(true);
+                  const res = await createRoleInvite(
+                    inviteEmail.trim(),
+                    inviteRole,
+                    inviteRole === 'institution_admin' ? inviteInstId || undefined : undefined
+                  );
+                  setInviteSubmitting(false);
+                  if (res.ok) {
+                    setInviteEmail('');
+                  }
+                }}
+                className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs items-end"
+              >
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Google Email *</label>
+                  <input
+                    type="email"
+                    required
+                    value={inviteEmail}
+                    onChange={(e) => setInviteEmail(e.target.value)}
+                    placeholder="verifier@domain.com"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Assigned Role *</label>
+                  <select
+                    value={inviteRole}
+                    onChange={(e) => setInviteRole(e.target.value as UserRole)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
+                  >
+                    <option value="verification_admin">Verification Administrator</option>
+                    <option value="institution_admin">Institution Administrator</option>
+                    <option value="editor">Editorial Staff</option>
+                    <option value="super_admin">Super Administrator</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Institution Scope (if Inst. Admin)</label>
+                  <select
+                    value={inviteInstId}
+                    disabled={inviteRole !== 'institution_admin'}
+                    onChange={(e) => setInviteInstId(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900 disabled:opacity-50"
+                  >
+                    <option value="">Any / Created by Admin</option>
+                    {institutions.map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {i.acronym ? `${i.acronym} — ${i.name}` : i.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="submit"
+                  disabled={inviteSubmitting}
+                  className="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white font-semibold rounded-lg transition-colors disabled:opacity-50"
+                >
+                  {inviteSubmitting ? 'Saving Invite...' : 'Create Role Invite'}
+                </button>
+              </form>
+
+              {roleInvites.length > 0 && (
+                <div className="border border-slate-200 rounded-lg overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase font-semibold">
+                      <tr>
+                        <th className="py-2 px-3">Invited Google Email</th>
+                        <th className="py-2 px-3">Role</th>
+                        <th className="py-2 px-3">Institution Scope</th>
+                        <th className="py-2 px-3">Status</th>
+                        <th className="py-2 px-3">Created</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {roleInvites.map((inv) => (
+                        <tr key={inv.id} className="hover:bg-slate-50">
+                          <td className="py-2 px-3 font-mono text-slate-900">{inv.email}</td>
+                          <td className="py-2 px-3 capitalize font-semibold text-teal-800">{inv.role.replace('_', ' ')}</td>
+                          <td className="py-2 px-3 text-slate-600">{inv.institutionId || 'Global'}</td>
+                          <td className="py-2 px-3">
+                            <span
+                              className={`px-2 py-0.5 rounded font-semibold text-[11px] ${
+                                inv.status === 'accepted'
+                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                  : 'bg-amber-50 text-amber-800 border border-amber-200'
+                              }`}
+                            >
+                              {inv.status}
+                            </span>
+                          </td>
+                          <td className="py-2 px-3 font-mono text-[11px] text-slate-500">{(inv.createdAt || '').split('T')[0] || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
 
-            <div className="overflow-x-auto border border-slate-200 rounded-lg">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase font-semibold">
-                  <tr>
-                    <th className="py-2.5 px-3">Full Name</th>
-                    <th className="py-2.5 px-3">Email Address</th>
-                    <th className="py-2.5 px-3">Assigned Role</th>
-                    <th className="py-2.5 px-3">Affiliation / Scope</th>
-                    <th className="py-2.5 px-3 text-right">Change Role</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {usersList.map((user) => (
-                    <tr key={user.id} className="hover:bg-slate-50">
-                      <td className="py-2.5 px-3 font-semibold text-slate-900">
-                        {user.fullName}
-                        {user.id === currentUser.id && (
-                          <span className="ml-1.5 text-[10px] text-teal-700 font-bold bg-teal-50 px-1.5 py-0.5 rounded">You</span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-600 font-mono text-[11px]">{user.email}</td>
-                      <td className="py-2.5 px-3">
-                        <span className="font-semibold capitalize text-slate-900">{user.role.replace('_', ' ')}</span>
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-500">
-                        {user.institutionId ? institutions.find((i) => i.id === user.institutionId)?.acronym || user.institutionId : 'Global'}
-                      </td>
-                      <td className="py-2.5 px-3 text-right">
-                        <select
-                          value={user.role}
-                          onChange={(e) => updateUserRole(user.id, e.target.value as UserRole)}
-                          className="text-xs bg-slate-50 border border-slate-300 rounded px-2 py-1 text-slate-800 focus:outline-none focus:ring-1 focus:ring-teal-600"
-                        >
-                          <option value="super_admin">Super Admin</option>
-                          <option value="institution_admin">Institution Admin</option>
-                          <option value="editor">Editor</option>
-                          <option value="contributor">Contributor</option>
-                          <option value="lecturer">Lecturer</option>
-                          <option value="student">Student</option>
-                          <option value="parent">Parent</option>
-                        </select>
-                      </td>
+            <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-5">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Registered User Accounts &amp; Role-Based Access Control (RBAC)
+                </h3>
+                <p className="text-xs text-slate-600">
+                  Update persisted Firestore roles for users who have signed in via Google Authentication.
+                </p>
+              </div>
+
+              <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase font-semibold">
+                    <tr>
+                      <th className="py-2.5 px-3">Full Name</th>
+                      <th className="py-2.5 px-3">Email Address</th>
+                      <th className="py-2.5 px-3">Assigned Role</th>
+                      <th className="py-2.5 px-3">Affiliation / Scope</th>
+                      <th className="py-2.5 px-3 text-right">Change Role</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {usersList.map((user) => (
+                      <tr key={user.id} className="hover:bg-slate-50">
+                        <td className="py-2.5 px-3 font-semibold text-slate-900">
+                          {user.fullName}
+                          {user.id === currentUser.id && (
+                            <span className="ml-1.5 text-[10px] text-teal-700 font-bold bg-teal-50 px-1.5 py-0.5 rounded">You</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-600 font-mono text-[11px]">{user.email}</td>
+                        <td className="py-2.5 px-3">
+                          <span className="font-semibold capitalize text-slate-900">{user.role.replace('_', ' ')}</span>
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-500">
+                          {user.institutionId ? institutions.find((i) => i.id === user.institutionId)?.acronym || user.institutionId : 'Global'}
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <select
+                            value={user.role}
+                            onChange={(e) => updateUserRole(user.id, e.target.value as UserRole, user.institutionId)}
+                            className="text-xs bg-slate-50 border border-slate-300 rounded px-2 py-1 text-slate-800 focus:outline-none focus:ring-1 focus:ring-teal-600"
+                          >
+                            <option value="super_admin">Super Admin</option>
+                            <option value="verification_admin">Verification Admin</option>
+                            <option value="institution_admin">Institution Admin</option>
+                            <option value="editor">Editor</option>
+                            <option value="contributor">Contributor</option>
+                            <option value="lecturer">Lecturer</option>
+                            <option value="student">Student</option>
+                            <option value="parent">Parent</option>
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
 
-            <div className="pt-2">
-              <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2">
-                Permission Scopes
-              </h4>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                {[
-                  { role: 'super_admin', title: 'Super Administrator', desc: 'Full authority to create, edit, verify, delete institutions and audit the platform.' },
-                  { role: 'institution_admin', title: 'Institution Admin (Registrar)', desc: 'Authorized to update their assigned school cut-off marks, faculties, and news.' },
-                  { role: 'editor', title: 'Editorial Staff', desc: 'Can curate education news, scholarships, and resolve public data accuracy reports.' },
-                  { role: 'student', title: 'Student / Candidate', desc: 'Can save institutions, submit reviews/reports, and view admissions cut-offs.' },
-                ].map((r) => (
-                  <div key={r.role} className="border border-slate-200 rounded-lg p-3 space-y-0.5">
-                    <strong className="text-slate-900 text-xs block">{r.title}</strong>
-                    <p className="text-slate-500 text-[11px]">{r.desc}</p>
-                  </div>
-                ))}
+              <div className="pt-2">
+                <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2">
+                  Firestore Security Rules Permission Scopes
+                </h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                  {[
+                    { role: 'super_admin', title: 'Super Administrator', desc: 'Full governance authority: create, edit, verify, publish, unpublish, archive, and manage RBAC roles.' },
+                    { role: 'verification_admin', title: 'Verification Administrator', desc: 'Reviews pending institution submissions, records official source audits, and approves or rejects records.' },
+                    { role: 'institution_admin', title: 'Institution Administrator', desc: 'Creates institution drafts, edits assigned/own records, manages courses/cut-offs, and submits for verification.' },
+                    { role: 'student', title: 'Public Visitor / Student', desc: 'Read-only access to Published institutions. Blocked by database rules from drafts, audit logs, or publishing.' },
+                  ].map((r) => (
+                    <div key={r.role} className="border border-slate-200 rounded-lg p-3 space-y-0.5">
+                      <strong className="text-slate-900 text-xs block">{r.title}</strong>
+                      <p className="text-slate-500 text-[11px]">{r.desc}</p>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           </div>
         )}
 
-        {/* TAB 9: AUDIT LOGS (SUPER ADMIN ONLY) */}
-        {effectiveTab === 'audit' && isSuperAdmin && (
+        {/* TAB 9: AUDIT LOGS (SUPER ADMIN & VERIFICATION ADMIN) */}
+        {effectiveTab === 'audit' && (isSuperAdmin || isVerificationAdmin) && (
           <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
             <div>
               <h3 className="text-base font-bold text-slate-900">
-                System Audit Logs
+                System Audit Logs (Cloud Firestore)
               </h3>
               <p className="text-xs text-slate-500">
-                Immutable record of institutional modifications, verification status updates, and deletions.
+                Immutable database trail of institution creations, edits, verification requests, approvals, rejections, publications, and unpublications.
               </p>
             </div>
 
@@ -1921,9 +2215,9 @@ export const AdminDashboard: React.FC = () => {
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase font-semibold">
                   <tr>
                     <th className="py-2.5 px-3">Timestamp</th>
-                    <th className="py-2.5 px-3">Actor</th>
+                    <th className="py-2.5 px-3">Administrator</th>
                     <th className="py-2.5 px-3">Action</th>
-                    <th className="py-2.5 px-3">Entity</th>
+                    <th className="py-2.5 px-3">Institution / Entity ID</th>
                     <th className="py-2.5 px-3">Details</th>
                   </tr>
                 </thead>
@@ -1940,8 +2234,396 @@ export const AdminDashboard: React.FC = () => {
                       <td className="py-2.5 px-3 text-slate-600 font-sans text-xs">{log.details}</td>
                     </tr>
                   ))}
+                  {auditLogs.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-slate-500 font-sans">
+                        No audit log events recorded in Cloud Firestore yet.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 10: REGISTRAR ACCESS APPLICATIONS & SCOPED CHANGE PROPOSALS */}
+        {effectiveTab === 'registrar_requests' && isSuperAdmin && (
+          <div className="space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Institutional Registrar Verification &amp; Staged School Updates
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Verify VC / Registrar identity (institutional domain match, photo ID, scheduled WAT call) before granting single-school access, and approve staged changes before they go live.
+                </p>
+              </div>
+              <button
+                onClick={() => void loadRegistrarAndProposalQueues()}
+                disabled={loadingRequestsTab}
+                className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 disabled:opacity-60 self-start sm:self-auto"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingRequestsTab ? 'animate-spin' : ''}`} />
+                <span>Refresh Queues</span>
+              </button>
+            </div>
+
+            {/* PANEL 1: REGISTRAR ACCESS APPLICATIONS */}
+            <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+                <div className="flex items-center gap-2">
+                  <UserCheck className="w-4 h-4 text-teal-700" />
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Verified Registrar &amp; VC Access Applications ({accessRequests.length})
+                  </h3>
+                </div>
+                <span className="text-xs text-amber-700 font-semibold">
+                  {pendingReqCount} awaiting verification
+                </span>
+              </div>
+
+              {loadingRequestsTab && accessRequests.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin text-teal-700" />
+                  <span>Loading registrar access queue from Cloud Firestore...</span>
+                </div>
+              ) : accessRequests.length === 0 ? (
+                <div className="py-8 text-center text-xs text-slate-500">
+                  No institutional registrar access requests have been submitted yet.
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {accessRequests.map((req) => {
+                    const isBusy = processingRequestId === req.id;
+                    const noteValue = requestReviewNotes[req.id] ?? req.adminNotes ?? '';
+                    const handleReqAction = async (decision: 'call_scheduled' | 'approved' | 'rejected') => {
+                      setProcessingRequestId(req.id);
+                      try {
+                        await reviewRegistrarAccessRequest(req, decision, noteValue, currentUser);
+                        showToast(
+                          decision === 'approved'
+                            ? `Scoped registrar access granted for ${req.institutionName}.`
+                            : decision === 'call_scheduled'
+                              ? `Verification call marked as scheduled with ${req.applicantName}.`
+                              : `Registrar request rejected for ${req.institutionName}.`,
+                          decision === 'rejected' ? 'warning' : 'success'
+                        );
+                        await loadRegistrarAndProposalQueues();
+                      } catch (err) {
+                        showToast(
+                          err instanceof Error ? err.message : 'Unable to update registrar request.',
+                          'warning'
+                        );
+                      } finally {
+                        setProcessingRequestId(null);
+                      }
+                    };
+
+                    return (
+                      <div
+                        key={req.id}
+                        className="border border-slate-200 rounded-xl p-4 sm:p-5 bg-slate-50/70 space-y-4"
+                      >
+                        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                          <div className="space-y-2 flex-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-bold text-slate-900">
+                                {req.institutionName}
+                              </span>
+                              {req.domainMatched ? (
+                                <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[11px] font-semibold">
+                                  Domain Verified
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[11px] font-semibold">
+                                  Manual Domain Check
+                                </span>
+                              )}
+                              <span
+                                className={`px-2 py-0.5 rounded text-[11px] font-semibold capitalize ${
+                                  req.status === 'approved'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : req.status === 'rejected'
+                                      ? 'bg-red-100 text-red-800'
+                                      : req.status === 'call_scheduled'
+                                        ? 'bg-sky-100 text-sky-800'
+                                        : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {req.status.replace('_', ' ')}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs text-slate-700">
+                              <div>
+                                <span className="text-slate-500">Applicant:</span>{' '}
+                                <strong>{req.applicantName}</strong> ({req.officialTitle})
+                              </div>
+                              <div>
+                                <span className="text-slate-500">Official Email:</span>{' '}
+                                <span className="font-mono">{req.officialEmail}</span>
+                              </div>
+                              <div>
+                                <span className="text-slate-500">Google Sign-In:</span>{' '}
+                                <span className="font-mono">{req.applicantGoogleEmail}</span>
+                              </div>
+                              <div>
+                                <span className="text-slate-500">Phone:</span>{' '}
+                                <span className="font-mono">{req.officialPhone}</span>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <Calendar className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                                <span>
+                                  Call: <strong>{req.preferredCallDate || 'TBD'}</strong> ·{' '}
+                                  {req.preferredCallTimeWat || 'Flexible'} WAT ({req.callChannel})
+                                </span>
+                              </div>
+                              {req.institutionWebsite && (
+                                <div className="flex items-center gap-1 truncate">
+                                  <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                  <a
+                                    href={
+                                      req.institutionWebsite.startsWith('http')
+                                        ? req.institutionWebsite
+                                        : `https://${req.institutionWebsite}`
+                                    }
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-teal-700 hover:underline inline-flex items-center gap-1 truncate"
+                                  >
+                                    <span>{req.institutionWebsite}</span>
+                                    <ExternalLink className="w-3 h-3 shrink-0" />
+                                  </a>
+                                </div>
+                              )}
+                            </div>
+
+                            {req.authorizationNotes && (
+                              <p className="text-xs text-slate-600 bg-white border border-slate-200 rounded-lg p-2.5">
+                                <strong className="text-slate-800">Authorization Statement:</strong>{' '}
+                                {req.authorizationNotes}
+                              </p>
+                            )}
+                          </div>
+
+                          {req.verificationImageData && (
+                            <div className="shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setPreviewImageModal(req.verificationImageData || null)}
+                                className="group relative border border-slate-300 rounded-lg overflow-hidden bg-white shadow-sm hover:border-teal-600 transition-colors"
+                                title="Click to inspect full verification document/ID photo"
+                              >
+                                <img
+                                  src={req.verificationImageData}
+                                  alt={`${req.applicantName} verification document`}
+                                  className="w-28 h-20 object-cover"
+                                />
+                                <span className="block text-[10px] font-semibold text-slate-700 py-1 px-2 bg-slate-50 group-hover:bg-teal-50 group-hover:text-teal-800">
+                                  Inspect ID Photo
+                                </span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 pt-2 border-t border-slate-200">
+                          <input
+                            type="text"
+                            value={noteValue}
+                            onChange={(e) =>
+                              setRequestReviewNotes((prev) => ({
+                                ...prev,
+                                [req.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Optional call confirmation timestamp or verification note..."
+                            className="flex-1 px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-900"
+                          />
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleReqAction('call_scheduled')}
+                              className="px-3 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-lg text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                            >
+                              <PhoneCall className="w-3.5 h-3.5" />
+                              <span>Schedule Call</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy || req.status === 'approved'}
+                              onClick={() => void handleReqAction('approved')}
+                              className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Approve Scoped Access</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy || req.status === 'rejected'}
+                              onClick={() => void handleReqAction('rejected')}
+                              className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg text-xs font-semibold disabled:opacity-50"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* PANEL 2: STAGED INSTITUTION CHANGE PROPOSALS */}
+            <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+                <div className="flex items-center gap-2">
+                  <FileCheck2 className="w-4 h-4 text-teal-700" />
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Staged Institution Change Proposals ({changeProposals.length})
+                  </h3>
+                </div>
+                <span className="text-xs text-amber-700 font-semibold">
+                  {pendingPropCount} awaiting Super Admin acceptance
+                </span>
+              </div>
+
+              {changeProposals.length === 0 ? (
+                <div className="py-8 text-center text-xs text-slate-500">
+                  No scoped institutional update proposals have been submitted yet.
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {changeProposals.map((prop) => {
+                    const isBusy = processingProposalId === prop.id;
+                    const noteValue = proposalReviewNotes[prop.id] ?? prop.reviewedNotes ?? '';
+                    const handleProposalDecision = async (decision: 'approved' | 'rejected') => {
+                      setProcessingProposalId(prop.id);
+                      try {
+                        const baselineInst = institutions.find((i) => i.id === prop.institutionId);
+                        await reviewInstitutionChangeProposal(
+                          prop,
+                          decision,
+                          noteValue,
+                          baselineInst,
+                          currentUser
+                        );
+                        await refreshInstitutions();
+                        await loadRegistrarAndProposalQueues();
+                        showToast(
+                          decision === 'approved'
+                            ? `Accepted staged changes for ${prop.institutionName} into live registry.`
+                            : `Rejected staged changes for ${prop.institutionName}.`,
+                          decision === 'approved' ? 'success' : 'warning'
+                        );
+                      } catch (err) {
+                        showToast(
+                          err instanceof Error ? err.message : 'Unable to review change proposal.',
+                          'warning'
+                        );
+                      } finally {
+                        setProcessingProposalId(null);
+                      }
+                    };
+
+                    const updateEntries = Object.entries(prop.proposedUpdates || {}).filter(
+                      ([, v]) => v !== undefined && v !== ''
+                    );
+
+                    return (
+                      <div
+                        key={prop.id}
+                        className="border border-slate-200 rounded-xl p-4 sm:p-5 bg-slate-50/70 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h4 className="text-sm font-bold text-slate-900">
+                              {prop.institutionName}
+                            </h4>
+                            <p className="text-[11px] text-slate-500">
+                              Submitted by <strong>{prop.proposerName}</strong> ({prop.proposerEmail}) ·{' '}
+                              {prop.createdAt ? new Date(prop.createdAt).toLocaleString() : 'Recent'}
+                            </p>
+                          </div>
+                          <span
+                            className={`px-2.5 py-0.5 rounded text-[11px] font-semibold capitalize ${
+                              prop.status === 'approved'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : prop.status === 'rejected'
+                                  ? 'bg-red-100 text-red-800'
+                                  : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {prop.status}
+                          </span>
+                        </div>
+
+                        <p className="text-xs text-slate-700 bg-white border border-slate-200 rounded-lg p-2.5">
+                          <strong className="text-slate-900">Change Summary:</strong> {prop.summary}
+                        </p>
+
+                        {updateEntries.length > 0 && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-white border border-slate-200 rounded-lg p-3 text-xs">
+                            {updateEntries.map(([field, val]) => (
+                              <div key={field} className="space-y-0.5 min-w-0">
+                                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                                  {field}
+                                </span>
+                                <div className="text-slate-800 break-words">
+                                  {typeof val === 'object' && val !== null
+                                    ? JSON.stringify(val)
+                                    : String(val)}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 pt-2 border-t border-slate-200">
+                          <input
+                            type="text"
+                            value={noteValue}
+                            onChange={(e) =>
+                              setProposalReviewNotes((prev) => ({
+                                ...prev,
+                                [prop.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Review decision notes for the school registrar..."
+                            className="flex-1 px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-900"
+                          />
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isBusy || prop.status === 'approved'}
+                              onClick={() => void handleProposalDecision('approved')}
+                              className="px-3.5 py-1.5 bg-teal-700 hover:bg-teal-800 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                            >
+                              {isBusy ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                              )}
+                              <span>Accept &amp; Publish to Live School</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy || prop.status === 'rejected'}
+                              onClick={() => void handleProposalDecision('rejected')}
+                              className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg text-xs font-semibold disabled:opacity-50"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -2377,7 +3059,13 @@ export const AdminDashboard: React.FC = () => {
                   className="px-5 py-2 bg-teal-700 text-white rounded-lg hover:bg-teal-800 font-semibold shadow-sm inline-flex items-center gap-1.5 disabled:opacity-60"
                 >
                   {isSavingInstitution && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{editingInstId ? 'Save Changes' : 'Create Draft Institution'}</span>
+                  <span>
+                    {editingInstId
+                      ? 'Save Changes'
+                      : formData.verificationStatus === 'pending_verification'
+                        ? 'Submit Institution for Verification'
+                        : 'Create Draft Institution'}
+                  </span>
                 </button>
               </div>
             </form>
@@ -2478,10 +3166,15 @@ export const AdminDashboard: React.FC = () => {
                   </div>
 
                   <div className="space-y-1.5">
-                    <strong className="text-slate-800 block">Verification History</strong>
-                    {inspectingInst.verificationHistory && inspectingInst.verificationHistory.length > 0 ? (
+                    <strong className="text-slate-800 block">Verification History (Database Subcollection)</strong>
+                    {loadingInspectHistory ? (
+                      <div className="flex items-center gap-2 text-slate-500 py-2">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700" />
+                        <span>Loading verification records...</span>
+                      </div>
+                    ) : inspectedHistory.length > 0 ? (
                       <div className="space-y-2 max-h-40 overflow-y-auto">
-                        {inspectingInst.verificationHistory.map((vr) => (
+                        {inspectedHistory.map((vr) => (
                           <div key={vr.id} className="p-2.5 bg-slate-50 border border-slate-200 rounded text-[11px]">
                             <div className="flex justify-between font-semibold text-slate-800">
                               <span>Status: {VERIFICATION_STATUS_LABELS[vr.status] || vr.status} — {vr.reviewerName}</span>
@@ -2507,15 +3200,17 @@ export const AdminDashboard: React.FC = () => {
                     >
                       Open Profile Preview
                     </button>
-                    <button
-                      onClick={() => {
-                        setInspectingInstId(null);
-                        openEditModal(inspectingInst);
-                      }}
-                      className="px-3.5 py-1.5 bg-teal-700 hover:bg-teal-800 text-white rounded-md font-semibold"
-                    >
-                      Edit Record
-                    </button>
+                    {(isSuperAdmin || isInstitutionAdmin) && (
+                      <button
+                        onClick={() => {
+                          setInspectingInstId(null);
+                          openEditModal(inspectingInst);
+                        }}
+                        className="px-3.5 py-1.5 bg-teal-700 hover:bg-teal-800 text-white rounded-md font-semibold"
+                      >
+                        Edit Record
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -2524,8 +3219,8 @@ export const AdminDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* VERIFICATION REVIEW MODAL (SUPER ADMIN) */}
-      {verifyingInst && isSuperAdmin && (
+      {/* VERIFICATION REVIEW MODAL (SUPER ADMIN & VERIFICATION ADMIN) */}
+      {verifyingInst && (isSuperAdmin || isVerificationAdmin) && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-xl shadow-2xl max-w-lg w-full p-6 space-y-4">
             <div className="flex justify-between items-center border-b border-slate-200 pb-3">
@@ -2691,19 +3386,28 @@ export const AdminDashboard: React.FC = () => {
                 )}
               </div>
 
+              {admissionErrors.submit && (
+                <p className="text-red-600 text-[11px] bg-red-50 border border-red-200 rounded p-2">
+                  {admissionErrors.submit}
+                </p>
+              )}
+
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
                 <button
                   type="button"
                   onClick={() => setEditingAdmissionInstId(null)}
-                  className="px-3.5 py-1.5 border border-slate-300 rounded-md text-slate-700"
+                  disabled={isSavingInstitution}
+                  className="px-3.5 py-1.5 border border-slate-300 rounded-md text-slate-700 disabled:opacity-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 bg-teal-700 hover:bg-teal-800 text-white rounded-md font-semibold shadow-sm"
+                  disabled={isSavingInstitution}
+                  className="px-4 py-1.5 bg-teal-700 hover:bg-teal-800 text-white rounded-md font-semibold shadow-sm inline-flex items-center gap-1.5 disabled:opacity-60"
                 >
-                  Save Cut-Off Rules
+                  {isSavingInstitution && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Save Cut-Off Rules</span>
                 </button>
               </div>
             </form>
@@ -2928,6 +3632,38 @@ export const AdminDashboard: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* VERIFICATION PHOTO LIGHTBOX */}
+      {previewImageModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setPreviewImageModal(null)}
+        >
+          <div
+            className="bg-white rounded-xl max-w-2xl w-full p-4 space-y-3 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+              <h4 className="text-sm font-bold text-slate-900">
+                Registrar Identity / Appointment Verification Document
+              </h4>
+              <button
+                onClick={() => setPreviewImageModal(null)}
+                className="p-1 text-slate-500 hover:text-slate-800 rounded-md"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="max-h-[75vh] overflow-auto flex items-center justify-center bg-slate-100 rounded-lg p-2">
+              <img
+                src={previewImageModal}
+                alt="Registrar verification credential"
+                className="max-w-full max-h-[70vh] object-contain rounded"
+              />
+            </div>
           </div>
         </div>
       )}

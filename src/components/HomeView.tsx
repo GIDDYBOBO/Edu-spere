@@ -34,6 +34,10 @@ export const HomeView: React.FC = () => {
     setFilterState,
     toggleWatchlist,
     isInWatchlist,
+    isAuthenticated,
+    watchlist,
+    currentUser,
+    setWatchlistDrawerOpen,
   } = useApp();
 
   const handleHeroSearch = (e: React.FormEvent) => {
@@ -46,6 +50,7 @@ export const HomeView: React.FC = () => {
     setCurrentTab('schools');
   };
 
+  const watchlistedInstitutions = publicInstitutions.filter((i) => watchlist.includes(i.id));
   const featuredInstitutions = publicInstitutions.slice(0, 3);
   const featuredNews = news.slice(0, 3);
   const featuredScholarships = scholarships.slice(0, 3);
@@ -117,10 +122,10 @@ export const HomeView: React.FC = () => {
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="w-full view-stack">
       
       {/* 1. HERO SECTION */}
-      <section className="relative bg-slate-900 text-white overflow-hidden border-b border-slate-800">
+      <section className="relative bg-slate-900 text-white overflow-hidden border border-slate-800 rounded-2xl shadow-sm">
         {/* Campus Imagery Overlay */}
         <div className="absolute inset-0 z-0 opacity-25">
           <img
@@ -132,13 +137,11 @@ export const HomeView: React.FC = () => {
           <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-900/80 to-transparent" />
         </div>
 
-        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16 pb-20 md:pt-24 md:pb-28">
-          <div className="max-w-3xl">
+        <div className="relative z-10 app-container px-4 sm:px-8 py-12 sm:py-16 md:py-20">
+          <div className="max-w-4xl mx-auto text-center">
             {/* Supertitle */}
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-400 mb-3">
+            <div className="flex items-center justify-center flex-wrap gap-2 text-xs font-semibold uppercase tracking-wider text-teal-400 mb-3">
               <span>National Education Intelligence</span>
-              <span className="text-slate-600">·</span>
-              <span>All 36 States & FCT Abuja</span>
             </div>
 
             {/* Headline from brief */}
@@ -147,12 +150,12 @@ export const HomeView: React.FC = () => {
             </h1>
 
             {/* Supporting text from brief */}
-            <p className="text-base sm:text-lg text-slate-300 leading-relaxed max-w-2xl mb-8">
+            <p className="text-base sm:text-lg text-slate-300 leading-relaxed max-w-2xl mx-auto mb-8">
               Your gateway to discovering Nigerian schools, academic opportunities, educational achievements and the people shaping the future of education.
             </p>
 
             {/* Search and Filter Box */}
-            <div className="bg-slate-900/90 backdrop-blur-md p-3 sm:p-4 rounded-xl border border-slate-700/80 shadow-2xl">
+            <div className="bg-slate-900/90 backdrop-blur-md p-3 sm:p-4 rounded-xl border border-slate-700/80 shadow-2xl text-left">
               <form onSubmit={handleHeroSearch} className="flex flex-col md:flex-row gap-3">
                 
                 {/* Search Text Input */}
@@ -212,7 +215,7 @@ export const HomeView: React.FC = () => {
               </form>
 
               {/* Quick suggestions */}
-              <div className="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-slate-800 text-xs text-slate-400">
+              <div className="flex flex-wrap items-center justify-center gap-2 mt-3 pt-3 border-t border-slate-800 text-xs text-slate-400">
                 <span className="text-slate-500">Popular inquiries:</span>
                 <button
                   onClick={() => {
@@ -253,59 +256,160 @@ export const HomeView: React.FC = () => {
                 >
                   Yaba Tech
                 </button>
-                <span className="text-slate-600">·</span>
-                <button
-                  onClick={() => {
-                    setCurrentTab('admissions');
-                  }}
-                  className="text-teal-400 hover:underline"
-                >
-                  JAMB Cut-Offs 2026 →
-                </button>
               </div>
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => setCurrentTab('career_guide')}
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-teal-600 hover:bg-teal-500 text-white text-xs sm:text-sm font-semibold rounded-lg shadow-lg transition-colors"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>Launch AI Career & University Guide</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
             </div>
           </div>
         </div>
       </section>
 
+      {/* PERSONALIZED WATCHLIST HOME SPOTLIGHT (Only when signed in AND watchlist has items) */}
+      {isAuthenticated && watchlistedInstitutions.length > 0 && (
+        <section className="bg-teal-950 text-white border border-teal-800 rounded-2xl p-6 sm:p-8 shadow-sm">
+          <div className="app-container space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="text-xs font-semibold uppercase tracking-wider text-teal-400 flex items-center gap-1.5">
+                  <Bookmark className="w-3.5 h-3.5 fill-current" />
+                  <span>Your Watchlist Feed · {currentUser.fullName.split(' ')[0]}</span>
+                </div>
+                <h2 className="text-xl sm:text-2xl font-bold tracking-tight">
+                  Your Shortlisted Schools ({watchlistedInstitutions.length})
+                </h2>
+                <p className="text-xs text-slate-300">
+                  Track cut-offs, Post-UTME windows, and updates for your watchlisted Nigerian institutions.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => setWatchlistDrawerOpen(true)}
+                  className="px-3.5 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold"
+                >
+                  Manage Watchlist
+                </button>
+                <button
+                  onClick={() => setCurrentTab('profile')}
+                  className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs font-semibold"
+                >
+                  My Profile
+                </button>
+              </div>
+            </div>
+
+            <div className="responsive-grid-3">
+              {watchlistedInstitutions.slice(0, 6).map((inst) => (
+                <div
+                  key={inst.id}
+                  className="bg-slate-900/90 border border-teal-800/70 rounded-xl p-4 flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-teal-300 font-medium">
+                      <span>{inst.city}, {inst.state}</span>
+                      <span className="font-mono tabular-nums">
+                        Cut-Off: {inst.admissionInfo ? `${inst.admissionInfo.generalCutOffMark}+` : 'N/A'}
+                      </span>
+                    </div>
+                    <h3 className="text-sm font-bold text-white line-clamp-1">{inst.name}</h3>
+                    <p className="text-xs text-slate-300 line-clamp-2">{inst.description}</p>
+                  </div>
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-800">
+                    <button
+                      onClick={() => openInstitutionProfile(inst.id)}
+                      className="text-xs font-semibold text-teal-400 hover:text-teal-300 inline-flex items-center gap-1"
+                    >
+                      <span>View Updates &amp; Cut-Offs</span>
+                      <ArrowRight className="w-3 h-3" />
+                    </button>
+                    <button
+                      onClick={() => toggleWatchlist(inst.id)}
+                      className="text-teal-400 hover:text-red-400 p-1"
+                      title="Remove from Watchlist"
+                    >
+                      <Bookmark className="w-3.5 h-3.5 fill-current" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {news.some((n) => !n.institutionId || watchlist.includes(n.institutionId)) && (
+              <div className="pt-4 border-t border-teal-800/70 grid grid-cols-1 md:grid-cols-2 gap-3">
+                {news
+                  .filter((n) => !n.institutionId || watchlist.includes(n.institutionId))
+                  .slice(0, 2)
+                  .map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setCurrentTab('news')}
+                      className="text-left bg-slate-900/60 hover:bg-slate-900 border border-teal-800/50 rounded-xl p-3.5 transition-colors space-y-1"
+                    >
+                      <div className="flex items-center justify-between text-[11px] text-teal-300">
+                        <span className="font-semibold">{item.institutionName || item.category}</span>
+                        <span className="inline-flex items-center gap-1">
+                          <Calendar className="w-3 h-3" />
+                          <span>{item.readTime}</span>
+                        </span>
+                      </div>
+                      <div className="text-xs font-bold text-white line-clamp-1">{item.title}</div>
+                      <p className="text-[11px] text-slate-300 line-clamp-1">{item.summary}</p>
+                    </button>
+                  ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
       {/* 2. EDUCATION STATISTICS STRIP (Truthful & Labelled Demonstration Baseline) */}
-      <section className="bg-white border-b border-slate-200 py-6">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mb-4">
+      <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
+        <div className="app-container">
+          <div className="text-center space-y-1 mb-6">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
               National Education Index Baseline
             </h3>
-            <span className="text-[11px] text-slate-400">
+            <p className="text-[11px] text-slate-400">
               Figures represent verified database records + demonstration sample sets
-            </span>
+            </p>
           </div>
 
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-4 divide-y md:divide-y-0 md:divide-x divide-slate-100">
-            <div className="pt-2 md:pt-0">
+          <div className="responsive-grid-5 text-center">
+            <div className="p-3 rounded-xl bg-slate-50/70 border border-slate-100">
               <div className="text-2xl font-bold text-slate-900 tabular-nums">
                 {totalInstitutions}
               </div>
               <div className="text-xs text-slate-500 mt-0.5">Listed Institutions</div>
             </div>
-            <div className="pt-2 md:pt-0 md:pl-6">
+            <div className="p-3 rounded-xl bg-slate-50/70 border border-slate-100">
               <div className="text-2xl font-bold text-slate-900 tabular-nums">
                 {statesCoveredCount} / 37
               </div>
               <div className="text-xs text-slate-500 mt-0.5">States Represented (36 + FCT Supported)</div>
             </div>
-            <div className="pt-2 md:pt-0 md:pl-6">
+            <div className="p-3 rounded-xl bg-slate-50/70 border border-slate-100">
               <div className="text-2xl font-bold text-teal-700 tabular-nums">
                 {verifiedCount}
               </div>
               <div className="text-xs text-slate-500 mt-0.5">Verified Institutions</div>
             </div>
-            <div className="pt-2 md:pt-0 md:pl-6">
+            <div className="p-3 rounded-xl bg-slate-50/70 border border-slate-100">
               <div className="text-2xl font-bold text-slate-900 tabular-nums">
                 {opportunitiesCount}
               </div>
               <div className="text-xs text-slate-500 mt-0.5">Active Opportunities</div>
             </div>
-            <div className="pt-2 md:pt-0 md:pl-6">
+            <div className="p-3 rounded-xl bg-slate-50/70 border border-slate-100 col-span-2 sm:col-span-1">
               <div className="text-2xl font-bold text-slate-900 tabular-nums">
                 {achievementsCount}
               </div>
@@ -316,29 +420,29 @@ export const HomeView: React.FC = () => {
       </section>
 
       {/* 3. EDUCATION CATEGORIES */}
-      <section className="py-12 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between mb-8">
-          <div>
-            <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
-              Explore by Institutional Sector
-            </h2>
-            <p className="text-sm text-slate-600 mt-1">
-              Browse higher education, technical colleges, and foundational academies across Nigeria.
-            </p>
+      <section className="py-4 app-container">
+        <div className="section-header-centered">
+          <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+            Explore by Institutional Sector
+          </h2>
+          <p className="text-sm text-slate-600">
+            Browse higher education, technical colleges, and foundational academies across Nigeria.
+          </p>
+          <div className="pt-1">
+            <button
+              onClick={() => {
+                setFilterLevel('all');
+                setCurrentTab('schools');
+              }}
+              className="text-xs font-semibold text-teal-700 hover:text-teal-800 inline-flex items-center gap-1"
+            >
+              <span>View All Sectors</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
           </div>
-          <button
-            onClick={() => {
-              setFilterLevel('all');
-              setCurrentTab('schools');
-            }}
-            className="text-xs font-semibold text-teal-700 hover:text-teal-800 flex items-center gap-1 mt-2 sm:mt-0"
-          >
-            <span>View All Sectors</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="responsive-grid-3">
           {categories.map((cat) => {
             const Icon = cat.icon;
             return (
@@ -374,30 +478,30 @@ export const HomeView: React.FC = () => {
       </section>
 
       {/* 4. FEATURED INSTITUTIONS */}
-      <section className="py-12 bg-slate-100/70 border-y border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between mb-8">
-            <div>
-              <div className="text-xs font-semibold uppercase tracking-wider text-teal-700 mb-1">
-                Verified Excellence
-              </div>
-              <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
-                Featured Institutions
-              </h2>
-              <p className="text-sm text-slate-600 mt-1">
-                Accredited universities and colleges with verified academic faculties and admission guidelines.
-              </p>
+      <section className="bg-slate-100/80 border border-slate-200 rounded-2xl p-6 sm:p-8 lg:p-10">
+        <div className="app-container">
+          <div className="section-header-centered">
+            <div className="text-xs font-semibold uppercase tracking-wider text-teal-700">
+              Verified Excellence
             </div>
-            <button
-              onClick={() => setCurrentTab('schools')}
-              className="text-xs font-semibold text-teal-700 hover:text-teal-800 flex items-center gap-1 mt-2 sm:mt-0"
-            >
-              <span>Explore All {totalInstitutions} Schools</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+            <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+              Featured Institutions
+            </h2>
+            <p className="text-sm text-slate-600">
+              Accredited universities and colleges with verified academic faculties and admission guidelines.
+            </p>
+            <div className="pt-1">
+              <button
+                onClick={() => setCurrentTab('schools')}
+                className="text-xs font-semibold text-teal-700 hover:text-teal-800 inline-flex items-center gap-1"
+              >
+                <span>Explore All {totalInstitutions} Schools</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="responsive-grid-3">
             {featuredInstitutions.map((inst) => {
               const bookmarked = isInWatchlist(inst.id);
               return (
@@ -421,21 +525,23 @@ export const HomeView: React.FC = () => {
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
                       
-                      {/* Top Action Bookmark */}
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleWatchlist(inst.id);
-                        }}
-                        className={`absolute top-3 right-3 p-2 rounded-lg backdrop-blur-md transition-colors ${
-                          bookmarked
-                            ? 'bg-teal-600 text-white'
-                            : 'bg-black/40 text-white hover:bg-black/60'
-                        }`}
-                        title={bookmarked ? 'Remove from Watchlist' : 'Save to Watchlist'}
-                      >
-                        <Bookmark className="w-4 h-4 fill-current" />
-                      </button>
+                      {/* Top Action Bookmark (Signed-in users only) */}
+                      {isAuthenticated && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleWatchlist(inst.id);
+                          }}
+                          className={`absolute top-3 right-3 p-2 rounded-lg backdrop-blur-md transition-colors ${
+                            bookmarked
+                              ? 'bg-teal-600 text-white'
+                              : 'bg-black/40 text-white hover:bg-black/60'
+                          }`}
+                          title={bookmarked ? 'Remove from Watchlist' : 'Save to Watchlist'}
+                        >
+                          <Bookmark className="w-4 h-4 fill-current" />
+                        </button>
+                      )}
 
                       {/* Title on image */}
                       <div className="absolute bottom-3 left-3 right-3 text-white">
@@ -507,20 +613,27 @@ export const HomeView: React.FC = () => {
       </section>
 
       {/* 5. LATEST EDUCATION NEWS & ADMISSIONS */}
-      <section className="py-12 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <section className="py-4 app-container">
+        <div className="section-header-centered">
+          <div className="text-xs font-semibold uppercase tracking-wider text-teal-700">
+            Journalism, Regulatory Circulars & CAPS
+          </div>
+          <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+            Education News & Admissions Desk
+          </h2>
+          <p className="text-sm text-slate-600">
+            Follow official regulatory bulletins and benchmark harmonized JAMB cut-off thresholds across Nigeria.
+          </p>
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           
           {/* Col 1 & 2: Editorial News */}
-          <div className="lg:col-span-2 space-y-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-xs font-semibold uppercase tracking-wider text-teal-700 mb-1">
-                  Journalism & Regulatory Circulars
-                </div>
-                <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
-                  Education News & Insights
-                </h2>
-              </div>
+          <div className="lg:col-span-2 space-y-5 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-lg font-bold text-slate-900 tracking-tight">
+                Latest News & Regulatory Circulars
+              </h3>
               <button
                 onClick={() => setCurrentTab('news')}
                 className="text-xs font-semibold text-teal-700 hover:text-teal-800 flex items-center gap-1"
@@ -550,7 +663,7 @@ export const HomeView: React.FC = () => {
                       }}
                     />
                   )}
-                  <div className="flex-1 space-y-1.5">
+                  <div className="flex-1 min-w-0 space-y-1.5">
                     {/* Zero-Pill Unboxed Metadata */}
                     <div className="flex items-center flex-wrap gap-2 text-xs text-slate-500">
                       <span className="font-medium text-teal-700">{article.category}</span>
@@ -583,15 +696,10 @@ export const HomeView: React.FC = () => {
           </div>
 
           {/* Col 3: Admissions & JAMB Fast Track */}
-          <div className="space-y-6">
-            <div>
-              <div className="text-xs font-semibold uppercase tracking-wider text-teal-700 mb-1">
-                Central Admissions (CAPS)
-              </div>
-              <h2 className="text-xl font-bold text-slate-900 tracking-tight">
-                Admissions & JAMB Desk
-              </h2>
-            </div>
+          <div className="space-y-5 min-w-0">
+            <h3 className="text-lg font-bold text-slate-900 tracking-tight">
+              Admissions & JAMB Fast Track
+            </h3>
 
             <div className="bg-slate-900 text-white rounded-xl p-5 space-y-4 border border-slate-800">
               <div className="space-y-1">
@@ -607,21 +715,27 @@ export const HomeView: React.FC = () => {
               </div>
 
               <div className="space-y-2.5 pt-2 border-t border-slate-800 text-xs">
-                {publicInstitutions
-                  .filter((i) => i.admissionInfo)
-                  .slice(0, 4)
-                  .map((i) => (
-                    <div
-                      key={i.id}
-                      onClick={() => openInstitutionProfile(i.id)}
-                      className="flex justify-between items-center py-1 border-b border-slate-800/80 cursor-pointer hover:text-teal-300 transition-colors"
-                    >
-                      <span className="text-slate-300">{i.name}</span>
-                      <span className="font-mono text-teal-400 tabular-nums">
-                        {i.admissionInfo?.generalCutOffMark} Cut-Off
-                      </span>
-                    </div>
-                  ))}
+                {publicInstitutions.filter((i) => i.admissionInfo).length > 0 ? (
+                  publicInstitutions
+                    .filter((i) => i.admissionInfo)
+                    .slice(0, 4)
+                    .map((i) => (
+                      <div
+                        key={i.id}
+                        onClick={() => openInstitutionProfile(i.id)}
+                        className="flex justify-between items-center py-1 border-b border-slate-800/80 cursor-pointer hover:text-teal-300 transition-colors"
+                      >
+                        <span className="text-slate-300">{i.name}</span>
+                        <span className="font-mono text-teal-400 tabular-nums">
+                          {i.admissionInfo?.generalCutOffMark} Cut-Off
+                        </span>
+                      </div>
+                    ))
+                ) : (
+                  <p className="text-slate-400 text-xs py-2">
+                    Published institutional cut-off benchmarks will appear here once records are approved and published.
+                  </p>
+                )}
               </div>
 
               <button
@@ -642,7 +756,7 @@ export const HomeView: React.FC = () => {
                 Publish your official academic calendar, post-UTME screening dates, and departmental quotas.
               </p>
               <button
-                onClick={() => setCurrentTab('admin')}
+                onClick={() => setCurrentTab('registrar_portal')}
                 className="text-xs font-semibold text-teal-700 hover:text-teal-800 inline-flex items-center gap-1"
               >
                 <span>Access Institution Admin Portal</span>
@@ -655,30 +769,30 @@ export const HomeView: React.FC = () => {
       </section>
 
       {/* 6. SCHOLARSHIPS AND OPPORTUNITIES */}
-      <section className="py-12 bg-white border-t border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between mb-8">
-            <div>
-              <div className="text-xs font-semibold uppercase tracking-wider text-teal-700 mb-1">
-                Funding & Grants
-              </div>
-              <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
-                Scholarships & Educational Opportunities
-              </h2>
-              <p className="text-sm text-slate-600 mt-1">
-                Verified funding opportunities from the Federal Government, multinational corporations, and foundations.
-              </p>
+      <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 lg:p-10 shadow-sm">
+        <div className="app-container">
+          <div className="section-header-centered">
+            <div className="text-xs font-semibold uppercase tracking-wider text-teal-700">
+              Funding & Grants
             </div>
-            <button
-              onClick={() => setCurrentTab('scholarships')}
-              className="text-xs font-semibold text-teal-700 hover:text-teal-800 flex items-center gap-1 mt-2 sm:mt-0"
-            >
-              <span>Explore All Scholarships</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+            <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+              Scholarships & Educational Opportunities
+            </h2>
+            <p className="text-sm text-slate-600">
+              Verified funding opportunities from the Federal Government, multinational corporations, and foundations.
+            </p>
+            <div className="pt-1">
+              <button
+                onClick={() => setCurrentTab('scholarships')}
+                className="text-xs font-semibold text-teal-700 hover:text-teal-800 inline-flex items-center gap-1"
+              >
+                <span>Explore All Scholarships</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="responsive-grid-3">
             {featuredScholarships.map((sch) => (
               <div
                 key={sch.id}
@@ -727,30 +841,30 @@ export const HomeView: React.FC = () => {
       </section>
 
       {/* 7. STUDENT EXCELLENCE & HONORS SPOTLIGHT */}
-      <section className="py-12 bg-slate-900 text-white">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between mb-8">
-            <div>
-              <div className="text-xs font-semibold uppercase tracking-wider text-teal-400 mb-1">
-                Academic Accolades
-              </div>
-              <h2 className="text-2xl font-bold text-white tracking-tight">
-                Student & Researcher Excellence
-              </h2>
-              <p className="text-sm text-slate-300 mt-1">
-                Celebrating outstanding Nigerian minds, global Olympiad winners, and world-class researchers.
-              </p>
+      <section className="bg-slate-900 text-white rounded-2xl p-6 sm:p-8 lg:p-10 border border-slate-800 shadow-sm">
+        <div className="app-container">
+          <div className="section-header-centered">
+            <div className="text-xs font-semibold uppercase tracking-wider text-teal-400">
+              Academic Accolades
             </div>
-            <button
-              onClick={() => setCurrentTab('students')}
-              className="text-xs font-semibold text-teal-400 hover:text-teal-300 flex items-center gap-1 mt-2 sm:mt-0"
-            >
-              <span>View All Honors</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+            <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
+              Student & Researcher Excellence
+            </h2>
+            <p className="text-sm text-slate-300">
+              Celebrating outstanding Nigerian minds, global Olympiad winners, and world-class researchers.
+            </p>
+            <div className="pt-1">
+              <button
+                onClick={() => setCurrentTab('students')}
+                className="text-xs font-semibold text-teal-400 hover:text-teal-300 inline-flex items-center gap-1"
+              >
+                <span>View All Honors</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="responsive-grid-3">
             {featuredAchievements.map((ach) => (
               <div
                 key={ach.id}
@@ -786,22 +900,24 @@ export const HomeView: React.FC = () => {
       </section>
 
       {/* 8. INSTITUTION REGISTRATION CALLOUT */}
-      <section className="py-12 bg-teal-700 text-white">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center sm:text-left flex flex-col sm:flex-row items-center justify-between gap-6">
-          <div className="space-y-1 max-w-xl">
-            <h3 className="text-xl sm:text-2xl font-bold tracking-tight">
-              Does your institution have unlisted programs or new accreditation?
-            </h3>
-            <p className="text-xs sm:text-sm text-teal-100">
-              Submit your school charter, NUC/NBTE/NCCE verification certificate, and official admission cut-offs directly to the registry.
-            </p>
+      <section className="bg-teal-700 text-white rounded-2xl p-6 sm:p-8 lg:p-10 border border-teal-600 shadow-sm">
+        <div className="app-container">
+          <div className="max-w-3xl mx-auto text-center flex flex-col items-center gap-5">
+            <div className="space-y-2">
+              <h3 className="text-xl sm:text-2xl font-bold tracking-tight">
+                Does your institution have unlisted programs or new accreditation?
+              </h3>
+              <p className="text-xs sm:text-sm text-teal-100 leading-relaxed">
+                Submit your school charter, NUC/NBTE/NCCE verification certificate, and official admission cut-offs directly to the registry.
+              </p>
+            </div>
+            <button
+              onClick={() => setCurrentTab('registrar_portal')}
+              className="px-6 py-3 bg-white text-teal-900 font-semibold text-xs sm:text-sm rounded-lg hover:bg-teal-50 transition-colors shrink-0 shadow-lg"
+            >
+              Request Institutional Registrar Access
+            </button>
           </div>
-          <button
-            onClick={() => setCurrentTab('admin')}
-            className="px-6 py-3 bg-white text-teal-900 font-semibold text-xs sm:text-sm rounded-lg hover:bg-teal-50 transition-colors shrink-0 shadow-lg"
-          >
-            Open Registrar Portal
-          </button>
         </div>
       </section>
 

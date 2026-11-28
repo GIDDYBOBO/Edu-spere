@@ -805,8 +805,8 @@ export const INITIAL_RESOURCES: AcademicResource[] = [
     category: 'JAMB Syllabus',
     educationLevel: 'Tertiary Entrance',
     targetSubject: 'All Subjects (Sciences, Arts, Social Sciences, Commercial)',
-    fileFormat: 'PDF (2.4 MB)',
-    downloadCount: 14280,
+    fileFormat: 'Study Pack (.txt)',
+    downloadCount: 0,
     verifiedBy: 'Joint Admissions and Matriculation Board'
   },
   {
@@ -815,8 +815,8 @@ export const INITIAL_RESOURCES: AcademicResource[] = [
     category: 'Curriculum Benchmark',
     educationLevel: 'University Undergraduate',
     targetSubject: 'Engineering & Technology Disciplines',
-    fileFormat: 'PDF (4.8 MB)',
-    downloadCount: 5120,
+    fileFormat: 'Summary Guide (.txt)',
+    downloadCount: 0,
     verifiedBy: 'National Universities Commission'
   },
   {
@@ -825,41 +825,10 @@ export const INITIAL_RESOURCES: AcademicResource[] = [
     category: 'Past Questions',
     educationLevel: 'Senior Secondary (SS3)',
     targetSubject: 'Mathematics, English, Physics, Chemistry, Biology, Economics',
-    fileFormat: 'PDF (3.1 MB)',
-    downloadCount: 22100,
+    fileFormat: 'Study Pack (.txt)',
+    downloadCount: 0,
     verifiedBy: 'West African Examinations Council'
   }
 ];
 
-export const INITIAL_COMMUNITY_TOPICS: CommunityTopic[] = [
-  {
-    id: 'top-1',
-    title: 'How to calculate your aggregate score for UNILAG Post-UTME 2026/2027 screening',
-    authorName: 'Ibrahim Danladi',
-    authorRole: 'student',
-    category: 'Admission Advice',
-    repliesCount: 38,
-    viewsCount: 1240,
-    lastActivity: '12 minutes ago'
-  },
-  {
-    id: 'top-2',
-    title: 'Federal Scholarship Board (BEA) Russian & Hungarian bilateral interview preparation tips',
-    authorName: 'Dr. Grace Okonkwo',
-    authorRole: 'lecturer',
-    category: 'Scholarships',
-    repliesCount: 52,
-    viewsCount: 2890,
-    lastActivity: '1 hour ago'
-  },
-  {
-    id: 'top-3',
-    title: 'Navigating JAMB CAPS "Transfer Approval" without losing your primary course choice',
-    authorName: 'Babatunde Alabi',
-    authorRole: 'super_admin',
-    category: 'JAMB Prep',
-    repliesCount: 84,
-    viewsCount: 4610,
-    lastActivity: '3 hours ago'
-  }
-];
+export const INITIAL_COMMUNITY_TOPICS: CommunityTopic[] = [];

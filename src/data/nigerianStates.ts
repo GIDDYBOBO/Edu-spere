@@ -47,6 +47,7 @@ export const NIGERIAN_STATES: StateInfo[] = [
 ];
 
 export const EDUCATION_LEVEL_LABELS: Record<string, string> = {
+  nursery: 'Nursery School',
   primary: 'Primary School',
   secondary: 'Secondary School',
   vocational: 'Technical & Vocational',
@@ -67,6 +68,7 @@ export const INSTITUTION_CATEGORY_LABELS: Record<string, string> = {
   technical_vocational: 'Technical & Vocational Institution',
   secondary_school: 'Secondary School',
   primary_school: 'Primary School',
+  nursery_school: 'Nursery School',
   specialised_institution: 'Specialised Institution',
 };
 

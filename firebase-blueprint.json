@@ -1,0 +1,751 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account, academic affiliation, privacy settings, and RBAC role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 180
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "super_admin",
+            "institution_admin",
+            "verification_admin",
+            "editor",
+            "contributor",
+            "student",
+            "parent",
+            "lecturer"
+          ]
+        },
+        "academicStatus": {
+          "type": "string",
+          "enum": ["Student", "Alumnus", "Prospective Applicant", "Parent", "Lecturer"]
+        },
+        "schoolName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "institutionId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "courseOfStudy": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "studyLevelOrGradYear": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "stateOfOrigin": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "publicFields": {
+          "type": "object",
+          "properties": {
+            "showCourse": { "type": "boolean" },
+            "showLevelOrYear": { "type": "boolean" },
+            "showStateOfOrigin": { "type": "boolean" },
+            "showBio": { "type": "boolean" },
+            "showEmail": { "type": "boolean" }
+          }
+        },
+        "appliedInviteId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "savedInstitutionIds": {
+          "type": "array",
+          "description": "Bounded watchlist of institution IDs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "fullName",
+        "email",
+        "role",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicStudentProfile": {
+      "title": "PublicStudentProfile",
+      "description": "Publicly visible user profile projection; always displays affiliated schoolName and user-selected optional fields.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "academicStatus": { "type": "string", "maxLength": 40 },
+        "schoolName": { "type": "string", "maxLength": 200 },
+        "institutionId": { "type": "string", "maxLength": 128 },
+        "courseOfStudy": { "type": "string", "maxLength": 160 },
+        "studyLevelOrGradYear": { "type": "string", "maxLength": 64 },
+        "stateOfOrigin": { "type": "string", "maxLength": 64 },
+        "bio": { "type": "string", "maxLength": 600 },
+        "email": { "type": "string", "maxLength": 180 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "schoolName", "updatedAt"]
+    },
+    "RegistrarAccessRequest": {
+      "title": "RegistrarAccessRequest",
+      "description": "Verified institutional authority request submitted by VC, Registrar, Chancellor, or Principal for scoped school management.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "applicantUid": { "type": "string", "maxLength": 128 },
+        "applicantGoogleEmail": { "type": "string", "maxLength": 180 },
+        "applicantName": { "type": "string", "maxLength": 120 },
+        "officialTitle": { "type": "string", "maxLength": 120 },
+        "institutionId": { "type": "string", "maxLength": 128 },
+        "institutionName": { "type": "string", "maxLength": 200 },
+        "institutionWebsite": { "type": "string", "maxLength": 300 },
+        "officialEmail": { "type": "string", "maxLength": 180 },
+        "officialPhone": { "type": "string", "maxLength": 64 },
+        "verificationImageData": { "type": "string", "maxLength": 120000 },
+        "preferredCallDate": { "type": "string", "maxLength": 32 },
+        "preferredCallTimeWat": { "type": "string", "maxLength": 32 },
+        "callChannel": { "type": "string", "maxLength": 64 },
+        "authorizationNotes": { "type": "string", "maxLength": 1500 },
+        "domainMatched": { "type": "boolean" },
+        "status": {
+          "type": "string",
+          "enum": ["pending_review", "call_scheduled", "approved", "rejected"]
+        },
+        "adminNotes": { "type": "string", "maxLength": 1000 },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 120 },
+        "reviewedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "applicantUid",
+        "applicantGoogleEmail",
+        "applicantName",
+        "officialTitle",
+        "institutionId",
+        "institutionName",
+        "officialEmail",
+        "officialPhone",
+        "preferredCallDate",
+        "preferredCallTimeWat",
+        "callChannel",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InstitutionChangeProposal": {
+      "title": "InstitutionChangeProposal",
+      "description": "Scoped updates proposed by an approved Institution Admin, queued for Super Admin acceptance before updating the live public site.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "institutionId": { "type": "string", "maxLength": 128 },
+        "institutionName": { "type": "string", "maxLength": 200 },
+        "proposerUid": { "type": "string", "maxLength": 128 },
+        "proposerName": { "type": "string", "maxLength": 120 },
+        "proposerEmail": { "type": "string", "maxLength": 180 },
+        "summary": { "type": "string", "maxLength": 600 },
+        "proposedUpdates": { "type": "object" },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 120 },
+        "reviewedNotes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "institutionId",
+        "institutionName",
+        "proposerUid",
+        "proposerName",
+        "proposerEmail",
+        "summary",
+        "proposedUpdates",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ResourceMetric": {
+      "title": "ResourceMetric",
+      "description": "Real-time download count tracker for academic resources.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "downloadCount": { "type": "number" },
+        "lastDownloadedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "downloadCount", "lastDownloadedAt"]
+    },
+    "SharedResource": {
+      "title": "SharedResource",
+      "description": "Community-shared verified academic resource or syllabus material with real-time download counter.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 64 },
+        "educationLevel": { "type": "string", "maxLength": 80 },
+        "targetSubject": { "type": "string", "maxLength": 160 },
+        "institutionId": { "type": "string", "maxLength": 128 },
+        "institutionName": { "type": "string", "maxLength": 200 },
+        "courseDepartment": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 1200 },
+        "resourceUrl": { "type": "string", "maxLength": 400 },
+        "fileFormat": { "type": "string", "maxLength": 40 },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "downloadCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "category", "educationLevel", "targetSubject", "authorUid", "authorName", "downloadCount", "createdAt", "updatedAt"]
+    },
+    "StudyCommunity": {
+      "title": "StudyCommunity",
+      "description": "Student-formed study community for specific schools, professions (Law, Medicine, Engineering), or particular courses.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "focusArea": { "type": "string", "maxLength": 80 },
+        "communityScope": { "type": "string", "enum": ["school", "discipline", "school_course", "exam_prep"] },
+        "institutionId": { "type": "string", "maxLength": 128 },
+        "institutionName": { "type": "string", "maxLength": 200 },
+        "discipline": { "type": "string", "maxLength": 100 },
+        "courseName": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 600 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "memberUids": { "type": "array" },
+        "memberCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "focusArea", "description", "createdByUid", "createdByName", "memberUids", "memberCount", "createdAt", "updatedAt"]
+    },
+    "CommunityPost": {
+      "title": "CommunityPost",
+      "description": "Student community discussion post or question.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 240 },
+        "body": { "type": "string", "maxLength": 3000 },
+        "category": { "type": "string", "maxLength": 64 },
+        "communityId": { "type": "string", "maxLength": 128 },
+        "communityName": { "type": "string", "maxLength": 120 },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "authorRole": { "type": "string", "maxLength": 40 },
+        "authorSchool": { "type": "string", "maxLength": 200 },
+        "repliesCount": { "type": "number" },
+        "upvotesCount": { "type": "number" },
+        "upvoterUids": { "type": "array" },
+        "bountyAmount": { "type": "number" },
+        "bountyStatus": { "type": "string", "enum": ["none", "open", "awarded"] },
+        "acceptedReplyId": { "type": "string", "maxLength": 128 },
+        "bountyRecipientUid": { "type": "string", "maxLength": 128 },
+        "bountyRecipientName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "body", "category", "authorUid", "authorName", "authorRole", "repliesCount", "upvotesCount", "upvoterUids", "createdAt", "updatedAt"]
+    },
+    "CommunityReply": {
+      "title": "CommunityReply",
+      "description": "Reply to a community discussion post.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "postId": { "type": "string", "maxLength": 128 },
+        "body": { "type": "string", "maxLength": 2000 },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "authorRole": { "type": "string", "maxLength": 40 },
+        "authorSchool": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "postId", "body", "authorUid", "authorName", "authorRole", "createdAt"]
+    },
+    "RoleInvite": {
+      "title": "RoleInvite",
+      "description": "Super-admin provisioned email-to-role invitation applied when an invited user signs in with Google.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 180
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "super_admin",
+            "institution_admin",
+            "verification_admin",
+            "editor",
+            "student"
+          ]
+        },
+        "institutionId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted"]
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdByName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "email",
+        "role",
+        "status",
+        "createdBy",
+        "createdByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Institution": {
+      "title": "Institution",
+      "description": "Official educational institution record supporting draft, verification, and publication lifecycle.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "commonName": { "type": "string", "maxLength": 160 },
+        "acronym": { "type": "string", "maxLength": 40 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "university", "polytechnic", "college_of_education", "monotechnic",
+            "technical_vocational", "secondary_school", "primary_school",
+            "nursery_school", "specialised_institution"
+          ]
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "nursery", "primary", "secondary", "vocational", "polytechnic", "monotechnic",
+            "college_of_education", "federal_university", "state_university",
+            "private_university", "specialised_institution"
+          ]
+        },
+        "ownership": {
+          "type": "string",
+          "enum": ["Federal", "State", "Private", "Missionary", "Community"]
+        },
+        "state": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "lga": { "type": "string", "maxLength": 100 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "address": { "type": "string", "maxLength": 300 },
+        "establishmentYear": { "type": "number" },
+        "motto": { "type": "string", "maxLength": 240 },
+        "websiteUrl": { "type": "string", "maxLength": 300 },
+        "email": { "type": "string", "maxLength": 180 },
+        "phone": { "type": "string", "maxLength": 64 },
+        "logoUrl": { "type": "string", "maxLength": 500 },
+        "coverImageUrl": { "type": "string", "maxLength": 500 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 5000 },
+        "accreditationBody": { "type": "string", "maxLength": 160 },
+        "accreditationStatus": { "type": "string", "maxLength": 160 },
+        "accreditationReference": { "type": "string", "maxLength": 160 },
+        "verificationStatus": {
+          "type": "string",
+          "enum": ["draft", "pending_verification", "verified", "rejected", "unverified", "flagged"]
+        },
+        "publicationStatus": {
+          "type": "string",
+          "enum": ["unpublished", "published", "archived"]
+        },
+        "isArchived": { "type": "boolean" },
+        "chancellorOrPrincipal": { "type": "string", "maxLength": 160 },
+        "studentPopulationRange": { "type": "string", "maxLength": 100 },
+        "academicStaffCount": { "type": "number" },
+        "nationalRanking": { "type": "number" },
+        "schoolFeesRange": { "type": "string", "maxLength": 200 },
+        "sourceReference": { "type": "object" },
+        "admissionInfo": { "type": "object" },
+        "faculties": { "type": "array" },
+        "facilities": { "type": "array" },
+        "reviews": { "type": "array" },
+        "formerNames": { "type": "array" },
+        "successorName": { "type": "string", "maxLength": 200 },
+        "isHistorical": { "type": "boolean" },
+        "isFeatured": { "type": "boolean" },
+        "operationalStatusNote": { "type": "string", "maxLength": 1000 },
+        "verificationNotes": { "type": "string", "maxLength": 1000 },
+        "verifiedBy": { "type": "string", "maxLength": 128 },
+        "verifiedByName": { "type": "string", "maxLength": 120 },
+        "verifiedAt": { "type": "string", "maxLength": 64 },
+        "publishedBy": { "type": "string", "maxLength": 128 },
+        "publishedByName": { "type": "string", "maxLength": 120 },
+        "publishedAt": { "type": "string", "maxLength": 64 },
+        "archivedBy": { "type": "string", "maxLength": 128 },
+        "archivedAt": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedByName": { "type": "string", "maxLength": 120 },
+        "lastUpdated": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "slug", "name", "category", "level", "ownership",
+        "state", "city", "establishmentYear", "description",
+        "accreditationBody", "verificationStatus", "publicationStatus",
+        "isArchived", "createdBy", "createdByName", "updatedBy",
+        "updatedByName", "lastUpdated", "createdAt", "updatedAt"
+      ]
+    },
+    "InstitutionSlug": {
+      "title": "InstitutionSlug",
+      "description": "Unique slug lock document preventing duplicate institution records.",
+      "type": "object",
+      "properties": {
+        "institutionId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 200 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["institutionId", "name", "createdBy", "createdAt"]
+    },
+    "VerificationRecord": {
+      "title": "VerificationRecord",
+      "description": "Immutable verification decision record attached to an institution.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "institutionId": { "type": "string", "maxLength": 128 },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "pending_verification", "verified", "rejected", "unverified", "flagged"]
+        },
+        "reviewerUid": { "type": "string", "maxLength": 128 },
+        "reviewerName": { "type": "string", "maxLength": 120 },
+        "reviewerEmail": { "type": "string", "maxLength": 180 },
+        "sourceUsed": { "type": "string", "maxLength": 240 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "timestamp": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "institutionId", "status", "reviewerUid", "reviewerName", "sourceUsed", "timestamp", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative audit trail entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 180 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string" },
+        "action": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "entityType": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "entityId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "details": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "timestamp": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorEmail", "actorName", "actorRole", "action", "entityType", "entityId", "details", "timestamp", "createdAt"]
+    },
+    "EduWallet": {
+      "title": "EduWallet",
+      "description": "User Edu Token balance and cumulative earn/spend totals.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "balance": { "type": "number" },
+        "totalEarned": { "type": "number" },
+        "totalSpent": { "type": "number" },
+        "lastTxId": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "balance", "totalEarned", "totalSpent", "createdAt", "updatedAt"]
+    },
+    "EduLedgerTransaction": {
+      "title": "EduLedgerTransaction",
+      "description": "Immutable Edu Token ledger transaction entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "direction": { "type": "string", "enum": ["credit", "debit"] },
+        "amount": { "type": "number" },
+        "sourceType": {
+          "type": "string",
+          "enum": [
+            "course_certificate",
+            "quiz_completion",
+            "resource_contribution",
+            "question_bounty_lock",
+            "question_bounty_payout",
+            "resource_bounty_lock",
+            "resource_bounty_payout",
+            "reward_redemption"
+          ]
+        },
+        "sourceRefId": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "direction", "amount", "sourceType", "sourceRefId", "description", "createdAt"]
+    },
+    "CourseEnrollment": {
+      "title": "CourseEnrollment",
+      "description": "User lesson completion and assessment state for a Learning Academy course.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "completedLessonIds": { "type": "array" },
+        "completed": { "type": "boolean" },
+        "bestScorePercent": { "type": "number" },
+        "certificateId": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "courseId", "completedLessonIds", "completed", "bestScorePercent", "createdAt", "updatedAt"]
+    },
+    "CourseCertificate": {
+      "title": "CourseCertificate",
+      "description": "Immutable verifiable course completion certificate.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "verificationCode": { "type": "string", "maxLength": 64 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "recipientName": { "type": "string", "maxLength": 120 },
+        "schoolName": { "type": "string", "maxLength": 200 },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "courseTitle": { "type": "string", "maxLength": 200 },
+        "track": { "type": "string", "maxLength": 80 },
+        "scorePercent": { "type": "number" },
+        "issuedBy": { "type": "string", "maxLength": 160 },
+        "issuedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "verificationCode", "uid", "recipientName", "courseId", "courseTitle", "track", "scorePercent", "issuedBy", "issuedAt"]
+    },
+    "QuizAttemptRecord": {
+      "title": "QuizAttemptRecord",
+      "description": "Verified passing practice quiz completion and one-time EDU reward record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "quizId": { "type": "string", "maxLength": 128 },
+        "quizTitle": { "type": "string", "maxLength": 200 },
+        "scorePercent": { "type": "number" },
+        "passed": { "type": "boolean" },
+        "rewardEduAwarded": { "type": "number" },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "quizId", "quizTitle", "scorePercent", "passed", "rewardEduAwarded", "completedAt"]
+    },
+    "RewardRedemption": {
+      "title": "RewardRedemption",
+      "description": "Persisted Edu Token reward redemption record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "rewardId": { "type": "string", "maxLength": 128 },
+        "rewardTitle": { "type": "string", "maxLength": 200 },
+        "costEdu": { "type": "number" },
+        "redemptionCode": { "type": "string", "maxLength": 64 },
+        "redeemedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "rewardId", "rewardTitle", "costEdu", "redemptionCode", "redeemedAt"]
+    },
+    "ResourceBountyRequest": {
+      "title": "ResourceBountyRequest",
+      "description": "Student material request backed by locked EDU token bounty.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "title": { "type": "string", "maxLength": 200 },
+        "subject": { "type": "string", "maxLength": 160 },
+        "educationLevel": { "type": "string", "maxLength": 80 },
+        "institutionId": { "type": "string", "maxLength": 128 },
+        "institutionName": { "type": "string", "maxLength": 200 },
+        "courseDepartment": { "type": "string", "maxLength": 120 },
+        "details": { "type": "string", "maxLength": 1200 },
+        "bountyAmount": { "type": "number" },
+        "requesterUid": { "type": "string", "maxLength": 128 },
+        "requesterName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["open", "submitted", "fulfilled"] },
+        "fulfillerUid": { "type": "string", "maxLength": 128 },
+        "fulfillerName": { "type": "string", "maxLength": 120 },
+        "fulfilledResourceId": { "type": "string", "maxLength": 160 },
+        "fulfilledResourceTitle": { "type": "string", "maxLength": 200 },
+        "fulfilledNotes": { "type": "string", "maxLength": 1200 },
+        "fulfilledUrl": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "subject", "educationLevel", "details", "bountyAmount", "requesterUid", "requesterName", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User accounts, private profile details, watchlist, and role assignments."
+    },
+    "/public_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicStudentProfile" },
+      "description": "Publicly visible user profiles showing affiliated school and chosen public fields."
+    },
+    "/institution_access_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/RegistrarAccessRequest" },
+      "description": "Verified Vice-Chancellor / Registrar access applications with scheduled verification call."
+    },
+    "/institution_change_proposals/{proposalId}": {
+      "schema": { "$ref": "#/entities/InstitutionChangeProposal" },
+      "description": "Scoped institution updates queued by institution_admin for Super Admin approval before affecting public website."
+    },
+    "/resource_metrics/{resourceId}": {
+      "schema": { "$ref": "#/entities/ResourceMetric" },
+      "description": "Real-time download metrics for academic resources."
+    },
+    "/shared_resources/{resourceId}": {
+      "schema": { "$ref": "#/entities/SharedResource" },
+      "description": "Community-contributed verified academic resources with live download count."
+    },
+    "/resource_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/ResourceBountyRequest" },
+      "description": "Student material requests with EDU bounties verified and released upon fulfillment."
+    },
+    "/study_communities/{communityId}": {
+      "schema": { "$ref": "#/entities/StudyCommunity" },
+      "description": "Student-formed study communities."
+    },
+    "/community_posts/{postId}": {
+      "schema": { "$ref": "#/entities/CommunityPost" },
+      "description": "Student Q&A and discussion posts with optional EDU solution bounties."
+    },
+    "/community_posts/{postId}/replies/{replyId}": {
+      "schema": { "$ref": "#/entities/CommunityReply" },
+      "description": "Replies under a community discussion post."
+    },
+    "/edu_wallets/{userId}": {
+      "schema": { "$ref": "#/entities/EduWallet" },
+      "description": "User Edu Token (EDU) wallet balances."
+    },
+    "/edu_token_ledger/{txId}": {
+      "schema": { "$ref": "#/entities/EduLedgerTransaction" },
+      "description": "Immutable Edu Token earn, bounty, and redemption ledger."
+    },
+    "/course_enrollments/{enrollmentId}": {
+      "schema": { "$ref": "#/entities/CourseEnrollment" },
+      "description": "Per-user course progress and quiz mastery state."
+    },
+    "/certificates/{certificateId}": {
+      "schema": { "$ref": "#/entities/CourseCertificate" },
+      "description": "Verifiable issued course completion certificates."
+    },
+    "/quiz_attempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/QuizAttemptRecord" },
+      "description": "Passed practice quiz records preventing duplicate EDU reward claims."
+    },
+    "/reward_redemptions/{redemptionId}": {
+      "schema": { "$ref": "#/entities/RewardRedemption" },
+      "description": "Redeemed Edu Token platform perks and passes."
+    },
+    "/role_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/RoleInvite" },
+      "description": "Super-admin provisioned email-to-role invites."
+    },
+    "/institutions/{institutionId}": {
+      "schema": { "$ref": "#/entities/Institution" },
+      "description": "Institution registry records with separate draft, verification, and publication lifecycle."
+    },
+    "/institution_slugs/{slug}": {
+      "schema": { "$ref": "#/entities/InstitutionSlug" },
+      "description": "Unique slug index ensuring no duplicate institution records."
+    },
+    "/institutions/{institutionId}/verification_records/{recordId}": {
+      "schema": { "$ref": "#/entities/VerificationRecord" },
+      "description": "Immutable verification review trail linked to each institution."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable administrative audit logs."
+    }
+  }
+}

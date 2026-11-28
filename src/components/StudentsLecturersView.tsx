@@ -15,12 +15,12 @@ export const StudentsLecturersView: React.FC = () => {
   });
 
   return (
-    <div className="min-h-screen bg-slate-50 py-8">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+    <div className="view-shell">
+      <div className="app-container view-stack">
         
         {/* Header Hero */}
-        <div className="bg-slate-900 text-white rounded-2xl p-6 sm:p-8 border border-slate-800 space-y-3">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-400">
+        <div className="hero-card-centered">
+          <div className="flex items-center justify-center flex-wrap gap-2 text-xs font-semibold uppercase tracking-wider text-teal-400">
             <span>Scholarly Honors & Citations</span>
             <span>·</span>
             <span>Nigerian Minds Shaping The Globe</span>
@@ -28,15 +28,15 @@ export const StudentsLecturersView: React.FC = () => {
           <h1 className="text-2xl sm:text-4xl font-bold tracking-tight">
             Students, Lecturers & Research Achievers
           </h1>
-          <p className="text-sm text-slate-300 max-w-2xl leading-relaxed">
+          <p className="text-sm text-slate-300 max-w-2xl mx-auto leading-relaxed">
             Spotlighting exceptional undergraduate innovators, pioneering doctoral researchers, and globally distinguished faculty across Nigerian universities and technical institutes.
           </p>
         </div>
 
         {/* Feature Banner with Researcher Imagery */}
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm flex flex-col md:flex-row items-center">
-          <div className="md:w-1/2 p-6 sm:p-8 space-y-3">
-            <span className="text-xs font-semibold uppercase tracking-wider text-teal-800">
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm grid grid-cols-1 md:grid-cols-2 items-center">
+          <div className="p-6 sm:p-8 space-y-3 text-center md:text-left">
+            <span className="text-xs font-semibold uppercase tracking-wider text-teal-800 block">
               National Research Excellence Spotlight
             </span>
             <h2 className="text-xl sm:text-2xl font-bold text-slate-900">
@@ -45,13 +45,13 @@ export const StudentsLecturersView: React.FC = () => {
             <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
               From solar micro-inverter designs in Samaru, Zaria to genomics sequencing in Ibadan, Nigerian scholars are spearheading solutions directly addressing continental industrialization.
             </p>
-            <div className="pt-2 flex items-center gap-3 text-xs text-slate-700">
-              <span className="font-semibold text-slate-900">4,200+</span> Peer-Reviewed Citations Indexed
+            <div className="pt-2 flex flex-wrap items-center justify-center md:justify-start gap-3 text-xs text-slate-700">
+              <span className="font-semibold text-slate-900">{achievements.length}</span> Curated Honors Listed
               <span>·</span>
-              <span className="font-semibold text-slate-900">100%</span> Verified Records
+              <span className="font-semibold text-slate-900">Verified</span> Institutional Citations
             </div>
           </div>
-          <div className="md:w-1/2 h-64 md:h-80 w-full overflow-hidden bg-slate-900">
+          <div className="h-64 md:h-80 w-full overflow-hidden bg-slate-900">
             <img
               src={MEDIA_ASSETS.studentResearcher}
               alt="Outstanding Nigerian Researcher"
@@ -62,7 +62,7 @@ export const StudentsLecturersView: React.FC = () => {
         </div>
 
         {/* Role Filter Tabs */}
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
           {[
             { id: 'all', label: 'All Achievers' },
             { id: 'Student', label: 'Outstanding Students' },
@@ -84,7 +84,7 @@ export const StudentsLecturersView: React.FC = () => {
         </div>
 
         {/* Achievers Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div className="responsive-grid-3">
           {filteredAchievements.map((ach) => (
             <div
               key={ach.id}

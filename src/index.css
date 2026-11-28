@@ -7,6 +7,11 @@
     --font-mono: 'JetBrains Mono', monospace;
   }
 
+  html,
+  body {
+    overflow-x: clip;
+  }
+
   body {
     font-family: var(--font-sans);
   }
@@ -14,6 +19,49 @@
   h1, h2, h3, h4, h5, h6 {
     font-family: var(--font-heading);
     letter-spacing: -0.02em;
+  }
+}
+
+@layer components {
+  .app-container {
+    @apply w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8;
+  }
+
+  .app-container .app-container {
+    max-width: 100%;
+    padding-inline: 0;
+  }
+
+  .view-shell {
+    @apply w-full;
+  }
+
+  .view-stack {
+    @apply space-y-6 sm:space-y-8 lg:space-y-10;
+  }
+
+  .hero-card-centered {
+    @apply bg-slate-900 text-white rounded-2xl p-6 sm:p-8 lg:p-10 border border-slate-800 text-center flex flex-col items-center space-y-3;
+  }
+
+  .section-header-centered {
+    @apply text-center max-w-2xl mx-auto mb-8 space-y-2;
+  }
+
+  .responsive-grid-2 {
+    @apply grid grid-cols-1 md:grid-cols-2 gap-6;
+  }
+
+  .responsive-grid-3 {
+    @apply grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6;
+  }
+
+  .responsive-grid-4 {
+    @apply grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6;
+  }
+
+  .responsive-grid-5 {
+    @apply grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 sm:gap-6;
   }
 }
 

@@ -1,0 +1,1435 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global Hardened Helper Functions
+    // ---------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedSuperAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'oluwatg@gmail.com';
+    }
+
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userDocData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedSuperAdmin() || (
+        isVerifiedUser() && userDocExists() && userDocData().role == 'super_admin'
+      );
+    }
+
+    function isInstitutionAdmin() {
+      return isVerifiedUser() && userDocExists() && userDocData().role == 'institution_admin';
+    }
+
+    function isVerificationAdmin() {
+      return isVerifiedUser() && userDocExists() && userDocData().role == 'verification_admin';
+    }
+
+    function isEditor() {
+      return isVerifiedUser() && userDocExists() && userDocData().role == 'editor';
+    }
+
+    function isAdminStaff() {
+      return isSuperAdmin() || isInstitutionAdmin() || isVerificationAdmin() || isEditor();
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidRole(role) {
+      return role in [
+        'super_admin',
+        'institution_admin',
+        'verification_admin',
+        'editor',
+        'contributor',
+        'student',
+        'parent',
+        'lecturer'
+      ];
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints
+    // ---------------------------------------------------------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'fullName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'fullName', 'email', 'role', 'institutionId',
+          'academicStatus', 'schoolName', 'courseOfStudy', 'studyLevelOrGradYear',
+          'bio', 'phone', 'stateOfOrigin', 'publicFields',
+          'appliedInviteId', 'savedInstitutionIds',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && data.uid.size() <= 128
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && data.role is string && isValidRole(data.role)
+        && isOptString(data, 'institutionId', 128)
+        && (!('academicStatus' in data) || data.academicStatus in ['Student', 'Alumnus', 'Prospective Applicant', 'Parent', 'Lecturer'])
+        && isOptString(data, 'schoolName', 200)
+        && isOptString(data, 'courseOfStudy', 160)
+        && isOptString(data, 'studyLevelOrGradYear', 64)
+        && isOptString(data, 'bio', 600)
+        && isOptString(data, 'phone', 40)
+        && isOptString(data, 'stateOfOrigin', 64)
+        && (!('publicFields' in data) || (
+          data.publicFields is map &&
+          data.publicFields.keys().hasOnly(['showCourse', 'showLevelOrYear', 'showStateOfOrigin', 'showBio', 'showEmail']) &&
+          (!('showCourse' in data.publicFields) || data.publicFields.showCourse is bool) &&
+          (!('showLevelOrYear' in data.publicFields) || data.publicFields.showLevelOrYear is bool) &&
+          (!('showStateOfOrigin' in data.publicFields) || data.publicFields.showStateOfOrigin is bool) &&
+          (!('showBio' in data.publicFields) || data.publicFields.showBio is bool) &&
+          (!('showEmail' in data.publicFields) || data.publicFields.showEmail is bool)
+        ))
+        && isOptString(data, 'appliedInviteId', 128)
+        && (!('savedInstitutionIds' in data) || (
+          data.savedInstitutionIds is list &&
+          data.savedInstitutionIds.size() <= 100 &&
+          (data.savedInstitutionIds.size() == 0 || data.savedInstitutionIds[0] is string)
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'fullName', 'schoolName', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'fullName', 'academicStatus', 'schoolName', 'institutionId',
+          'courseOfStudy', 'studyLevelOrGradYear', 'stateOfOrigin', 'bio', 'email',
+          'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && data.uid.size() <= 128
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && data.schoolName is string && data.schoolName.size() >= 2 && data.schoolName.size() <= 200
+        && isOptString(data, 'academicStatus', 40)
+        && isOptString(data, 'institutionId', 128)
+        && isOptString(data, 'courseOfStudy', 160)
+        && isOptString(data, 'studyLevelOrGradYear', 64)
+        && isOptString(data, 'stateOfOrigin', 64)
+        && isOptString(data, 'bio', 600)
+        && isOptString(data, 'email', 180)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccessRequest(data, requestId) {
+      return data.keys().hasAll([
+        'id', 'applicantUid', 'applicantGoogleEmail', 'applicantName',
+        'officialTitle', 'institutionId', 'institutionName',
+        'officialEmail', 'officialPhone', 'preferredCallDate',
+        'preferredCallTimeWat', 'callChannel', 'status', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'applicantUid', 'applicantGoogleEmail', 'applicantName',
+          'officialTitle', 'institutionId', 'institutionName', 'institutionWebsite',
+          'officialEmail', 'officialPhone', 'verificationImageData',
+          'preferredCallDate', 'preferredCallTimeWat', 'callChannel',
+          'authorizationNotes', 'domainMatched', 'status', 'adminNotes',
+          'reviewedBy', 'reviewedByName', 'reviewedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id == requestId
+        && data.applicantUid is string && data.applicantUid.size() >= 1 && data.applicantUid.size() <= 128
+        && data.applicantGoogleEmail is string && data.applicantGoogleEmail.size() >= 3 && data.applicantGoogleEmail.size() <= 180
+        && data.applicantName is string && data.applicantName.size() >= 2 && data.applicantName.size() <= 120
+        && data.officialTitle is string && data.officialTitle.size() >= 2 && data.officialTitle.size() <= 120
+        && isValidId(data.institutionId)
+        && data.institutionName is string && data.institutionName.size() >= 2 && data.institutionName.size() <= 200
+        && isOptString(data, 'institutionWebsite', 300)
+        && data.officialEmail is string && data.officialEmail.size() >= 5 && data.officialEmail.size() <= 180
+        && data.officialPhone is string && data.officialPhone.size() >= 6 && data.officialPhone.size() <= 64
+        && isOptString(data, 'verificationImageData', 150000)
+        && data.preferredCallDate is string && data.preferredCallDate.size() >= 4 && data.preferredCallDate.size() <= 32
+        && data.preferredCallTimeWat is string && data.preferredCallTimeWat.size() >= 2 && data.preferredCallTimeWat.size() <= 32
+        && data.callChannel is string && data.callChannel.size() >= 2 && data.callChannel.size() <= 64
+        && isOptString(data, 'authorizationNotes', 1500)
+        && (!('domainMatched' in data) || data.domainMatched is bool)
+        && data.status in ['pending_review', 'call_scheduled', 'approved', 'rejected']
+        && isOptString(data, 'adminNotes', 1000)
+        && isOptString(data, 'reviewedBy', 128)
+        && isOptString(data, 'reviewedByName', 120)
+        && isOptString(data, 'reviewedAt', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChangeProposal(data, proposalId) {
+      return data.keys().hasAll([
+        'id', 'institutionId', 'institutionName', 'proposerUid',
+        'proposerName', 'proposerEmail', 'summary', 'proposedUpdates',
+        'status', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'institutionId', 'institutionName', 'proposerUid',
+          'proposerName', 'proposerEmail', 'summary', 'proposedUpdates',
+          'status', 'reviewedBy', 'reviewedByName', 'reviewedNotes',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == proposalId
+        && isValidId(data.institutionId)
+        && data.institutionName is string && data.institutionName.size() >= 2 && data.institutionName.size() <= 200
+        && data.proposerUid is string && data.proposerUid.size() >= 1 && data.proposerUid.size() <= 128
+        && data.proposerName is string && data.proposerName.size() >= 1 && data.proposerName.size() <= 120
+        && data.proposerEmail is string && data.proposerEmail.size() >= 3 && data.proposerEmail.size() <= 180
+        && data.summary is string && data.summary.size() >= 3 && data.summary.size() <= 600
+        && data.proposedUpdates is map
+        && data.proposedUpdates.keys().hasOnly([
+          'description', 'motto', 'websiteUrl', 'email', 'phone', 'address',
+          'chancellorOrPrincipal', 'studentPopulationRange', 'schoolFeesRange',
+          'admissionInfo', 'faculties', 'facilities'
+        ])
+        && data.status in ['pending', 'approved', 'rejected']
+        && isOptString(data, 'reviewedBy', 128)
+        && isOptString(data, 'reviewedByName', 120)
+        && isOptString(data, 'reviewedNotes', 1000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidResourceMetric(data, resourceId) {
+      return data.keys().hasAll(['id', 'downloadCount', 'lastDownloadedAt'])
+        && data.keys().hasOnly(['id', 'downloadCount', 'lastDownloadedAt'])
+        && data.id == resourceId
+        && data.downloadCount is number
+        && data.downloadCount >= 1
+        && data.downloadCount <= 100000000
+        && data.lastDownloadedAt is timestamp;
+    }
+
+    function isValidSharedResource(data, resourceId) {
+      return data.keys().hasAll([
+        'id', 'title', 'category', 'educationLevel', 'targetSubject',
+        'authorUid', 'authorName', 'downloadCount', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'title', 'category', 'educationLevel', 'targetSubject',
+          'institutionId', 'institutionName', 'courseDepartment',
+          'description', 'resourceUrl', 'fileFormat', 'authorUid', 'authorName',
+          'downloadCount', 'createdAt', 'updatedAt'
+        ])
+        && data.id == resourceId
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 200
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 64
+        && data.educationLevel is string && data.educationLevel.size() >= 2 && data.educationLevel.size() <= 80
+        && data.targetSubject is string && data.targetSubject.size() >= 2 && data.targetSubject.size() <= 160
+        && isOptString(data, 'institutionId', 128)
+        && isOptString(data, 'institutionName', 200)
+        && isOptString(data, 'courseDepartment', 120)
+        && isOptString(data, 'description', 1200)
+        && isOptString(data, 'resourceUrl', 400)
+        && isOptString(data, 'fileFormat', 40)
+        && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && data.downloadCount is number && data.downloadCount >= 0 && data.downloadCount <= 100000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudyCommunity(data, communityId) {
+      return data.keys().hasAll([
+        'id', 'name', 'focusArea', 'description',
+        'createdByUid', 'createdByName', 'memberUids', 'memberCount',
+        'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'name', 'focusArea', 'communityScope', 'institutionId', 'institutionName',
+          'discipline', 'courseName', 'description',
+          'createdByUid', 'createdByName', 'memberUids', 'memberCount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == communityId
+        && data.name is string && data.name.size() >= 3 && data.name.size() <= 120
+        && data.focusArea is string && data.focusArea.size() >= 2 && data.focusArea.size() <= 80
+        && (!('communityScope' in data) || data.communityScope in ['school', 'discipline', 'school_course', 'exam_prep'])
+        && isOptString(data, 'institutionId', 128)
+        && isOptString(data, 'institutionName', 200)
+        && isOptString(data, 'discipline', 100)
+        && isOptString(data, 'courseName', 160)
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 600
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.memberUids is list && data.memberUids.size() <= 500
+        && (data.memberUids.size() == 0 || data.memberUids[0] is string)
+        && data.memberCount is number && data.memberCount >= 0 && data.memberCount <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommunityPost(data, postId) {
+      return data.keys().hasAll([
+        'id', 'title', 'body', 'category', 'authorUid', 'authorName',
+        'authorRole', 'repliesCount', 'upvotesCount', 'upvoterUids',
+        'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'title', 'body', 'category', 'communityId', 'communityName',
+          'authorUid', 'authorName', 'authorRole', 'authorSchool',
+          'repliesCount', 'upvotesCount', 'upvoterUids',
+          'bountyAmount', 'bountyStatus', 'acceptedReplyId',
+          'bountyRecipientUid', 'bountyRecipientName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == postId
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 240
+        && data.body is string && data.body.size() >= 3 && data.body.size() <= 3000
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 64
+        && isOptString(data, 'communityId', 128)
+        && isOptString(data, 'communityName', 120)
+        && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && data.authorRole is string && data.authorRole.size() >= 2 && data.authorRole.size() <= 40
+        && isOptString(data, 'authorSchool', 200)
+        && data.repliesCount is number && data.repliesCount >= 0 && data.repliesCount <= 100000
+        && data.upvotesCount is number && data.upvotesCount >= 0 && data.upvotesCount <= 100000
+        && data.upvoterUids is list && data.upvoterUids.size() <= 500
+        && (data.upvoterUids.size() == 0 || data.upvoterUids[0] is string)
+        && (!('bountyAmount' in data) || (data.bountyAmount is number && data.bountyAmount >= 0 && data.bountyAmount <= 500))
+        && (!('bountyStatus' in data) || data.bountyStatus in ['none', 'open', 'awarded'])
+        && isOptString(data, 'acceptedReplyId', 128)
+        && isOptString(data, 'bountyRecipientUid', 128)
+        && isOptString(data, 'bountyRecipientName', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommunityReply(data, replyId, postId) {
+      return data.keys().hasAll([
+        'id', 'postId', 'body', 'authorUid', 'authorName', 'authorRole', 'createdAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'postId', 'body', 'authorUid', 'authorName', 'authorRole', 'authorSchool', 'createdAt'
+        ])
+        && data.id == replyId
+        && data.postId == postId
+        && data.body is string && data.body.size() >= 2 && data.body.size() <= 2000
+        && data.authorUid == request.auth.uid
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && data.authorRole is string && data.authorRole.size() >= 2 && data.authorRole.size() <= 40
+        && isOptString(data, 'authorSchool', 200)
+        && data.createdAt == request.time;
+    }
+
+    function isValidRoleInvite(data) {
+      return data.keys().hasAll(['email', 'role', 'status', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'email', 'role', 'institutionId', 'status',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && data.role in ['super_admin', 'institution_admin', 'verification_admin', 'editor', 'student']
+        && isOptString(data, 'institutionId', 128)
+        && data.status in ['pending', 'accepted']
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInstitution(data) {
+      return data.keys().hasAll([
+        'id', 'slug', 'name', 'category', 'level', 'ownership',
+        'state', 'city', 'establishmentYear', 'description',
+        'accreditationBody', 'verificationStatus', 'publicationStatus',
+        'isArchived', 'createdBy', 'createdByName', 'updatedBy', 'updatedByName',
+        'lastUpdated', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'slug', 'name', 'commonName', 'acronym', 'category', 'level', 'ownership',
+          'state', 'lga', 'city', 'address', 'establishmentYear', 'motto',
+          'websiteUrl', 'email', 'phone', 'logoUrl', 'coverImageUrl', 'description',
+          'accreditationBody', 'accreditationStatus', 'accreditationReference',
+          'verificationStatus', 'publicationStatus', 'isArchived',
+          'chancellorOrPrincipal', 'studentPopulationRange', 'academicStaffCount',
+          'nationalRanking', 'schoolFeesRange', 'sourceReference', 'admissionInfo',
+          'faculties', 'facilities', 'reviews', 'formerNames', 'successorName',
+          'isHistorical', 'isFeatured', 'operationalStatusNote',
+          'verificationNotes', 'verifiedBy', 'verifiedByName', 'verifiedAt',
+          'publishedBy', 'publishedByName', 'publishedAt',
+          'archivedBy', 'archivedAt',
+          'createdBy', 'createdByName', 'updatedBy', 'updatedByName',
+          'lastUpdated', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 160 && data.slug.matches('^[a-z0-9\\-]+$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 200
+        && isOptString(data, 'commonName', 160)
+        && isOptString(data, 'acronym', 40)
+        && data.category in [
+          'university', 'polytechnic', 'college_of_education', 'monotechnic',
+          'technical_vocational', 'secondary_school', 'primary_school',
+          'nursery_school', 'specialised_institution'
+        ]
+        && data.level in [
+          'nursery', 'primary', 'secondary', 'vocational', 'polytechnic', 'monotechnic',
+          'college_of_education', 'federal_university', 'state_university',
+          'private_university', 'specialised_institution'
+        ]
+        && data.ownership in ['Federal', 'State', 'Private', 'Missionary', 'Community']
+        && data.state is string && data.state.size() >= 2 && data.state.size() <= 64
+        && isOptString(data, 'lga', 100)
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 100
+        && isOptString(data, 'address', 300)
+        && data.establishmentYear is number && data.establishmentYear >= 1840 && data.establishmentYear <= 2100
+        && isOptString(data, 'motto', 240)
+        && isOptString(data, 'websiteUrl', 300)
+        && isOptString(data, 'email', 180)
+        && isOptString(data, 'phone', 64)
+        && isOptString(data, 'logoUrl', 500)
+        && isOptString(data, 'coverImageUrl', 500)
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 5000
+        && data.accreditationBody is string && data.accreditationBody.size() >= 1 && data.accreditationBody.size() <= 160
+        && isOptString(data, 'accreditationStatus', 160)
+        && isOptString(data, 'accreditationReference', 160)
+        && data.verificationStatus in ['draft', 'pending_verification', 'verified', 'rejected', 'unverified', 'flagged']
+        && data.publicationStatus in ['unpublished', 'published', 'archived']
+        && data.isArchived is bool
+        && isOptString(data, 'chancellorOrPrincipal', 160)
+        && isOptString(data, 'studentPopulationRange', 100)
+        && (!('academicStaffCount' in data) || data.academicStaffCount is number)
+        && (!('nationalRanking' in data) || data.nationalRanking is number)
+        && isOptString(data, 'schoolFeesRange', 200)
+        && (!('sourceReference' in data) || (
+          data.sourceReference is map &&
+          data.sourceReference.keys().hasOnly(['name', 'url', 'verificationDate', 'publisher'])
+        ))
+        && (!('admissionInfo' in data) || (
+          data.admissionInfo is map &&
+          data.admissionInfo.keys().hasOnly([
+            'academicSession', 'generalCutOffMark', 'postUtmeFeeNaira',
+            'applicationDeadline', 'postUtmeExamDate', 'admissionPortalUrl',
+            'directEntryInfo', 'guidelines'
+          ])
+        ))
+        && (!('faculties' in data) || (data.faculties is list && data.faculties.size() <= 50))
+        && (!('facilities' in data) || (data.facilities is list && data.facilities.size() <= 50))
+        && (!('reviews' in data) || (data.reviews is list && data.reviews.size() <= 200))
+        && (!('formerNames' in data) || (
+          data.formerNames is list && data.formerNames.size() <= 20 &&
+          (data.formerNames.size() == 0 || data.formerNames[0] is string)
+        ))
+        && isOptString(data, 'successorName', 200)
+        && (!('isHistorical' in data) || data.isHistorical is bool)
+        && (!('isFeatured' in data) || data.isFeatured is bool)
+        && isOptString(data, 'operationalStatusNote', 1000)
+        && isOptString(data, 'verificationNotes', 1000)
+        && isOptString(data, 'verifiedBy', 128)
+        && isOptString(data, 'verifiedByName', 120)
+        && isOptString(data, 'verifiedAt', 64)
+        && isOptString(data, 'publishedBy', 128)
+        && isOptString(data, 'publishedByName', 120)
+        && isOptString(data, 'publishedAt', 64)
+        && isOptString(data, 'archivedBy', 128)
+        && isOptString(data, 'archivedAt', 64)
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120
+        && data.lastUpdated is string && data.lastUpdated.size() >= 4 && data.lastUpdated.size() <= 32
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInstitutionSlug(data) {
+      return data.keys().hasAll(['institutionId', 'name', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['institutionId', 'name', 'createdBy', 'createdAt'])
+        && isValidId(data.institutionId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 200
+        && data.createdBy == request.auth.uid
+        && data.createdAt == request.time;
+    }
+
+    function isValidVerificationRecord(data, institutionId) {
+      return data.keys().hasAll([
+        'id', 'institutionId', 'status', 'reviewerUid',
+        'reviewerName', 'sourceUsed', 'timestamp', 'createdAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'institutionId', 'status', 'reviewerUid', 'reviewerName',
+          'reviewerEmail', 'sourceUsed', 'notes', 'timestamp', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.institutionId == institutionId
+        && data.status in ['draft', 'pending_verification', 'verified', 'rejected', 'unverified', 'flagged']
+        && data.reviewerUid == request.auth.uid
+        && data.reviewerName is string && data.reviewerName.size() >= 1 && data.reviewerName.size() <= 120
+        && isOptString(data, 'reviewerEmail', 180)
+        && data.sourceUsed is string && data.sourceUsed.size() >= 1 && data.sourceUsed.size() <= 240
+        && isOptString(data, 'notes', 1000)
+        && data.timestamp is string && data.timestamp.size() >= 4 && data.timestamp.size() <= 64
+        && data.createdAt == request.time;
+    }
+
+    function isValidAuditLog(data, logId) {
+      return data.keys().hasAll([
+        'id', 'actorUid', 'actorEmail', 'actorName', 'actorRole',
+        'action', 'entityType', 'entityId', 'details', 'timestamp', 'createdAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'actorUid', 'actorEmail', 'actorName', 'actorRole',
+          'action', 'entityType', 'entityId', 'details', 'timestamp', 'createdAt'
+        ])
+        && data.id == logId
+        && data.actorUid == request.auth.uid
+        && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 180
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && isValidRole(data.actorRole)
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 80
+        && data.entityType is string && data.entityType.size() >= 2 && data.entityType.size() <= 40
+        && data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128
+        && data.details is string && data.details.size() >= 1 && data.details.size() <= 1000
+        && data.timestamp is string && data.timestamp.size() >= 4 && data.timestamp.size() <= 64
+        && data.createdAt == request.time;
+    }
+
+    function isValidEduWallet(data, userId) {
+      return data.keys().hasAll(['uid', 'balance', 'totalEarned', 'totalSpent', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'balance', 'totalEarned', 'totalSpent', 'lastTxId', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && data.balance is number && data.balance >= 0 && data.balance <= 1000000
+        && data.totalEarned is number && data.totalEarned >= 0 && data.totalEarned <= 1000000
+        && data.totalSpent is number && data.totalSpent >= 0 && data.totalSpent <= 1000000
+        && isOptString(data, 'lastTxId', 160)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEduLedgerTx(data, txId) {
+      return data.keys().hasAll([
+        'id', 'uid', 'direction', 'amount', 'sourceType', 'sourceRefId', 'description', 'createdAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'direction', 'amount', 'sourceType', 'sourceRefId', 'description', 'createdAt'
+        ])
+        && data.id == txId
+        && isValidId(data.uid)
+        && data.direction in ['credit', 'debit']
+        && data.amount is number && data.amount > 0 && data.amount <= 500
+        && data.sourceType in [
+          'course_certificate',
+          'quiz_completion',
+          'resource_contribution',
+          'question_bounty_lock',
+          'question_bounty_payout',
+          'resource_bounty_lock',
+          'resource_bounty_payout',
+          'reward_redemption'
+        ]
+        && isValidId(data.sourceRefId)
+        && data.description is string && data.description.size() >= 3 && data.description.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCourseEnrollment(data, enrollmentId) {
+      return data.keys().hasAll([
+        'id', 'uid', 'courseId', 'completedLessonIds', 'completed', 'bestScorePercent', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'courseId', 'completedLessonIds', 'completed', 'bestScorePercent', 'certificateId', 'createdAt', 'updatedAt'
+        ])
+        && data.id == enrollmentId
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && isValidId(data.courseId)
+        && enrollmentId == data.uid + '__' + data.courseId
+        && data.completedLessonIds is list && data.completedLessonIds.size() <= 30
+        && (data.completedLessonIds.size() == 0 || data.completedLessonIds[0] is string)
+        && data.completed is bool
+        && data.bestScorePercent is number && data.bestScorePercent >= 0 && data.bestScorePercent <= 100
+        && isOptString(data, 'certificateId', 160)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCourseCertificate(data, certId) {
+      return data.keys().hasAll([
+        'id', 'verificationCode', 'uid', 'recipientName', 'courseId', 'courseTitle', 'track', 'scorePercent', 'issuedBy', 'issuedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'verificationCode', 'uid', 'recipientName', 'schoolName', 'courseId', 'courseTitle', 'track', 'scorePercent', 'issuedBy', 'issuedAt'
+        ])
+        && data.id == certId
+        && data.verificationCode is string && data.verificationCode.size() >= 8 && data.verificationCode.size() <= 64
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 120
+        && isOptString(data, 'schoolName', 200)
+        && isValidId(data.courseId)
+        && certId == data.uid + '__' + data.courseId
+        && data.courseTitle is string && data.courseTitle.size() >= 3 && data.courseTitle.size() <= 200
+        && data.track is string && data.track.size() >= 2 && data.track.size() <= 80
+        && data.scorePercent is number && data.scorePercent >= 70 && data.scorePercent <= 100
+        && data.issuedBy is string && data.issuedBy.size() >= 2 && data.issuedBy.size() <= 160
+        && data.issuedAt is timestamp;
+    }
+
+    function isValidQuizAttempt(data, attemptId) {
+      return data.keys().hasAll([
+        'id', 'uid', 'quizId', 'quizTitle', 'scorePercent', 'passed', 'rewardEduAwarded', 'completedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'quizId', 'quizTitle', 'scorePercent', 'passed', 'rewardEduAwarded', 'completedAt'
+        ])
+        && data.id == attemptId
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && isValidId(data.quizId)
+        && attemptId == data.uid + '__' + data.quizId
+        && data.quizTitle is string && data.quizTitle.size() >= 3 && data.quizTitle.size() <= 200
+        && data.scorePercent is number && data.scorePercent >= 70 && data.scorePercent <= 100
+        && data.passed == true
+        && data.rewardEduAwarded is number && data.rewardEduAwarded > 0 && data.rewardEduAwarded <= 50
+        && data.completedAt is timestamp;
+    }
+
+    function isValidRewardRedemption(data, redemptionId) {
+      return data.keys().hasAll([
+        'id', 'uid', 'rewardId', 'rewardTitle', 'costEdu', 'redemptionCode', 'redeemedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'rewardId', 'rewardTitle', 'costEdu', 'redemptionCode', 'redeemedAt'
+        ])
+        && data.id == redemptionId
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && isValidId(data.rewardId)
+        && data.rewardTitle is string && data.rewardTitle.size() >= 3 && data.rewardTitle.size() <= 200
+        && data.costEdu is number && data.costEdu >= 50 && data.costEdu <= 500
+        && data.redemptionCode is string && data.redemptionCode.size() >= 6 && data.redemptionCode.size() <= 64
+        && data.redeemedAt is timestamp;
+    }
+
+    function isValidResourceRequest(data, requestId) {
+      return data.keys().hasAll([
+        'id', 'title', 'subject', 'educationLevel', 'details', 'bountyAmount',
+        'requesterUid', 'requesterName', 'status', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'title', 'subject', 'educationLevel',
+          'institutionId', 'institutionName', 'courseDepartment',
+          'details', 'bountyAmount',
+          'requesterUid', 'requesterName', 'status', 'fulfillerUid', 'fulfillerName',
+          'fulfilledResourceId', 'fulfilledResourceTitle', 'fulfilledNotes', 'fulfilledUrl',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == requestId
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 200
+        && data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 160
+        && data.educationLevel is string && data.educationLevel.size() >= 2 && data.educationLevel.size() <= 80
+        && isOptString(data, 'institutionId', 128)
+        && isOptString(data, 'institutionName', 200)
+        && isOptString(data, 'courseDepartment', 120)
+        && data.details is string && data.details.size() >= 5 && data.details.size() <= 1200
+        && data.bountyAmount is number && data.bountyAmount >= 10 && data.bountyAmount <= 500
+        && data.requesterUid is string && data.requesterUid.size() >= 1 && data.requesterUid.size() <= 128
+        && data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 120
+        && data.status in ['open', 'submitted', 'fulfilled']
+        && isOptString(data, 'fulfillerUid', 128)
+        && isOptString(data, 'fulfillerName', 120)
+        && isOptString(data, 'fulfilledResourceId', 160)
+        && isOptString(data, 'fulfilledResourceTitle', 200)
+        && isOptString(data, 'fulfilledNotes', 1200)
+        && isOptString(data, 'fulfilledUrl', 400)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // 1. /users/{userId} — PII & RBAC Role Authority
+    // ---------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && (isOwner(userId) || isSuperAdmin());
+      allow list: if isVerifiedUser() && (isSuperAdmin() || resource.data.uid == request.auth.uid);
+
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isBootstrappedSuperAdmin() && incoming().role == 'super_admin') ||
+          incoming().role in ['student', 'parent', 'lecturer', 'contributor']
+        );
+
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Super Admin updates any user's role or institution scope
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'role', 'institutionId', 'fullName', 'stateOfOrigin', 'updatedAt'
+          ])) ||
+          // Tier 2a: Owner atomically accepts a pending email-matched role invite
+          (isOwner(userId)
+            && 'appliedInviteId' in incoming()
+            && isValidId(incoming().appliedInviteId)
+            && exists(/databases/$(database)/documents/role_invites/$(incoming().appliedInviteId))
+            && get(/databases/$(database)/documents/role_invites/$(incoming().appliedInviteId)).data.email == request.auth.token.email.lower()
+            && get(/databases/$(database)/documents/role_invites/$(incoming().appliedInviteId)).data.status == 'pending'
+            && incoming().role == get(/databases/$(database)/documents/role_invites/$(incoming().appliedInviteId)).data.role
+            && getAfter(/databases/$(database)/documents/role_invites/$(incoming().appliedInviteId)).data.status == 'accepted'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'role', 'institutionId', 'appliedInviteId', 'updatedAt'
+            ])) ||
+          // Tier 2b: Owner updates non-RBAC personal profile, privacy settings & watchlist
+          (isOwner(userId)
+            && incoming().role == existing().role
+            && (!('institutionId' in incoming()) && !('institutionId' in existing()) || ('institutionId' in existing() && 'institutionId' in incoming() && incoming().institutionId == existing().institutionId))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'academicStatus', 'schoolName', 'courseOfStudy',
+              'studyLevelOrGradYear', 'bio', 'phone', 'stateOfOrigin',
+              'publicFields', 'savedInstitutionIds', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // 1b. /public_profiles/{userId} — User Public Directory Projection
+    // ---------------------------------------------------------
+    match /public_profiles/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if resource.data.schoolName is string;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
+    }
+
+    // ---------------------------------------------------------
+    // 1c. /institution_access_requests/{requestId} — Verified Registrar Access Applications
+    // ---------------------------------------------------------
+    match /institution_access_requests/{requestId} {
+      allow get: if isValidId(requestId) && isVerifiedUser() && (
+        isSuperAdmin() || existing().applicantUid == request.auth.uid
+      );
+      allow list: if isVerifiedUser() && (
+        isSuperAdmin() || resource.data.applicantUid == request.auth.uid
+      );
+
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidAccessRequest(incoming(), requestId)
+        && incoming().applicantUid == request.auth.uid
+        && incoming().status == 'pending_review'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(requestId)
+        && isSuperAdmin()
+        && isValidAccessRequest(incoming(), requestId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().applicantUid == existing().applicantUid
+        && incoming().institutionId == existing().institutionId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'adminNotes', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // 1d. /institution_change_proposals/{proposalId} — Staged Scoped School Updates
+    // ---------------------------------------------------------
+    match /institution_change_proposals/{proposalId} {
+      allow get: if isValidId(proposalId) && isVerifiedUser() && (
+        isSuperAdmin() || existing().proposerUid == request.auth.uid
+      );
+      allow list: if isVerifiedUser() && (
+        isSuperAdmin() || resource.data.proposerUid == request.auth.uid
+      );
+
+      allow create: if isValidId(proposalId)
+        && (isInstitutionAdmin() || isSuperAdmin())
+        && isValidChangeProposal(incoming(), proposalId)
+        && incoming().proposerUid == request.auth.uid
+        && (isSuperAdmin() || ('institutionId' in userDocData() && userDocData().institutionId == incoming().institutionId))
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(proposalId)
+        && isSuperAdmin()
+        && isValidChangeProposal(incoming(), proposalId)
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'rejected']
+        && incoming().createdAt == existing().createdAt
+        && incoming().institutionId == existing().institutionId
+        && incoming().proposerUid == existing().proposerUid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'reviewedBy', 'reviewedByName', 'reviewedNotes', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // 1e. /resource_metrics/{resourceId} & /shared_resources/{resourceId} — Real-Time Downloads
+    // ---------------------------------------------------------
+    match /resource_metrics/{resourceId} {
+      allow get: if isValidId(resourceId);
+      allow list: if resource.data.downloadCount is number;
+
+      allow create: if isValidId(resourceId)
+        && isValidResourceMetric(incoming(), resourceId)
+        && incoming().downloadCount == 1
+        && incoming().lastDownloadedAt == request.time;
+
+      allow update: if isValidId(resourceId)
+        && isValidResourceMetric(incoming(), resourceId)
+        && incoming().id == existing().id
+        && incoming().downloadCount == existing().downloadCount + 1
+        && incoming().lastDownloadedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['downloadCount', 'lastDownloadedAt']);
+
+      allow delete: if false;
+    }
+
+    match /shared_resources/{resourceId} {
+      allow get: if isValidId(resourceId);
+      allow list: if resource.data.downloadCount is number;
+
+      allow create: if isValidId(resourceId)
+        && isVerifiedUser()
+        && isValidSharedResource(incoming(), resourceId)
+        && incoming().authorUid == request.auth.uid
+        && incoming().downloadCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(resourceId)
+        && isValidSharedResource(incoming(), resourceId)
+        && incoming().id == existing().id
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().downloadCount == existing().downloadCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['downloadCount', 'updatedAt'])) ||
+          isSuperAdmin()
+        );
+
+      allow delete: if isValidId(resourceId) && isSuperAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // 1f. /study_communities & /community_posts — Phase 1 Community Hub
+    // ---------------------------------------------------------
+    match /study_communities/{communityId} {
+      allow get: if isValidId(communityId);
+      allow list: if resource.data.memberCount is number;
+
+      allow create: if isValidId(communityId)
+        && isVerifiedUser()
+        && isValidStudyCommunity(incoming(), communityId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(communityId)
+        && isVerifiedUser()
+        && isValidStudyCommunity(incoming(), communityId)
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          ((incoming().memberCount == existing().memberCount + 1 || incoming().memberCount == existing().memberCount - 1)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberCount', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(communityId) && isSuperAdmin();
+    }
+
+    match /community_posts/{postId} {
+      allow get: if isValidId(postId);
+      allow list: if resource.data.repliesCount is number;
+
+      allow create: if isValidId(postId)
+        && isVerifiedUser()
+        && isValidCommunityPost(incoming(), postId)
+        && incoming().authorUid == request.auth.uid
+        && incoming().repliesCount == 0
+        && incoming().upvotesCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          ((!('bountyAmount' in incoming()) || incoming().bountyAmount == 0)
+            && (!('bountyStatus' in incoming()) || incoming().bountyStatus == 'none')) ||
+          ('bountyAmount' in incoming()
+            && incoming().bountyAmount >= 10
+            && incoming().bountyAmount <= 500
+            && incoming().bountyStatus == 'open'
+            && get(/databases/$(database)/documents/edu_wallets/$(request.auth.uid)).data.balance - getAfter(/databases/$(database)/documents/edu_wallets/$(request.auth.uid)).data.balance == incoming().bountyAmount)
+        );
+
+      allow update: if isValidId(postId)
+        && isVerifiedUser()
+        && isValidCommunityPost(incoming(), postId)
+        && incoming().id == existing().id
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (incoming().repliesCount == existing().repliesCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['repliesCount', 'updatedAt'])) ||
+          ((incoming().upvotesCount == existing().upvotesCount + 1 || incoming().upvotesCount == existing().upvotesCount - 1)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['upvoterUids', 'upvotesCount', 'updatedAt'])) ||
+          (existing().authorUid == request.auth.uid
+            && 'bountyStatus' in existing() && existing().bountyStatus == 'open'
+            && 'bountyAmount' in existing() && existing().bountyAmount > 0
+            && incoming().bountyStatus == 'awarded'
+            && 'bountyRecipientUid' in incoming() && incoming().bountyRecipientUid != request.auth.uid
+            && 'acceptedReplyId' in incoming() && isValidId(incoming().acceptedReplyId)
+            && exists(/databases/$(database)/documents/community_posts/$(postId)/replies/$(incoming().acceptedReplyId))
+            && get(/databases/$(database)/documents/community_posts/$(postId)/replies/$(incoming().acceptedReplyId)).data.authorUid == incoming().bountyRecipientUid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'bountyStatus', 'acceptedReplyId', 'bountyRecipientUid', 'bountyRecipientName', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if isValidId(postId) && isSuperAdmin();
+
+      match /replies/{replyId} {
+        allow get: if isValidId(postId) && isValidId(replyId);
+        allow list: if isValidId(postId) && resource.data.postId == postId;
+
+        allow create: if isValidId(postId)
+          && isValidId(replyId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/community_posts/$(postId))
+          && isValidCommunityReply(incoming(), replyId, postId);
+
+        allow update, delete: if false;
+      }
+    }
+
+    // ---------------------------------------------------------
+    // 1g. /resource_requests/{requestId} — Material Requests with EDU Bounties
+    // ---------------------------------------------------------
+    match /resource_requests/{requestId} {
+      allow get: if isValidId(requestId);
+      allow list: if resource.data.bountyAmount is number;
+
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidResourceRequest(incoming(), requestId)
+        && incoming().requesterUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && get(/databases/$(database)/documents/edu_wallets/$(request.auth.uid)).data.balance - getAfter(/databases/$(database)/documents/edu_wallets/$(request.auth.uid)).data.balance == incoming().bountyAmount;
+
+      allow update: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidResourceRequest(incoming(), requestId)
+        && incoming().id == existing().id
+        && incoming().requesterUid == existing().requesterUid
+        && incoming().bountyAmount == existing().bountyAmount
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().status == 'open'
+            && incoming().status == 'submitted'
+            && incoming().fulfillerUid == request.auth.uid
+            && request.auth.uid != existing().requesterUid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'fulfillerUid', 'fulfillerName', 'fulfilledResourceId',
+              'fulfilledResourceTitle', 'fulfilledNotes', 'fulfilledUrl', 'updatedAt'
+            ])) ||
+          (existing().status == 'submitted'
+            && existing().requesterUid == request.auth.uid
+            && incoming().status == 'open'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          (existing().status == 'submitted'
+            && existing().requesterUid == request.auth.uid
+            && incoming().status == 'fulfilled'
+            && incoming().fulfillerUid == existing().fulfillerUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(requestId) && isSuperAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // 1h. Phase 2 Learning Academy, Certificates & Edu Token (EDU) Economy
+    // ---------------------------------------------------------
+    match /edu_wallets/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && (isSuperAdmin() || resource.data.uid == request.auth.uid);
+
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidEduWallet(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId)
+            && incoming().balance == 0
+            && incoming().totalEarned == 0
+            && incoming().totalSpent == 0)
+          ||
+          (!isOwner(userId)
+            && incoming().totalSpent == 0
+            && incoming().balance > 0
+            && incoming().balance <= 500
+            && incoming().totalEarned == incoming().balance
+            && 'lastTxId' in incoming()
+            && isValidId(incoming().lastTxId)
+            && existsAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId))
+            && getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.uid == userId
+            && getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.direction == 'credit'
+            && getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.amount == incoming().balance
+            && (
+              (getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceType == 'question_bounty_payout'
+                && get(/databases/$(database)/documents/community_posts/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.authorUid == request.auth.uid
+                && get(/databases/$(database)/documents/community_posts/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.bountyStatus == 'open'
+                && get(/databases/$(database)/documents/community_posts/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.bountyAmount == incoming().balance
+                && getAfter(/databases/$(database)/documents/community_posts/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.bountyStatus == 'awarded'
+                && getAfter(/databases/$(database)/documents/community_posts/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.bountyRecipientUid == userId)
+              ||
+              (getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceType == 'resource_bounty_payout'
+                && get(/databases/$(database)/documents/resource_requests/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.requesterUid == request.auth.uid
+                && get(/databases/$(database)/documents/resource_requests/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.status == 'submitted'
+                && get(/databases/$(database)/documents/resource_requests/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.bountyAmount == incoming().balance
+                && getAfter(/databases/$(database)/documents/resource_requests/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.status == 'fulfilled'
+                && getAfter(/databases/$(database)/documents/resource_requests/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.fulfillerUid == userId)
+            ))
+        );
+
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidEduWallet(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && 'lastTxId' in incoming()
+        && isValidId(incoming().lastTxId)
+        && existsAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId))
+        && getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.uid == userId
+        && (
+          // Action 1: Owner Earns EDU (Course Certificate, Practice Quiz, or Study Resource Contribution)
+          (isOwner(userId)
+            && incoming().totalSpent == existing().totalSpent
+            && incoming().balance > existing().balance
+            && (incoming().balance - existing().balance) <= 100
+            && incoming().totalEarned == existing().totalEarned + (incoming().balance - existing().balance)
+            && getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.direction == 'credit'
+            && getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.amount == (incoming().balance - existing().balance)
+            && (
+              (getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceType == 'course_certificate'
+                && !exists(/databases/$(database)/documents/certificates/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId))
+                && existsAfter(/databases/$(database)/documents/certificates/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)))
+              ||
+              (getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceType == 'quiz_completion'
+                && (incoming().balance - existing().balance) <= 50
+                && !exists(/databases/$(database)/documents/quiz_attempts/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId))
+                && existsAfter(/databases/$(database)/documents/quiz_attempts/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)))
+              ||
+              (getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceType == 'resource_contribution'
+                && (incoming().balance - existing().balance) == 25
+                && !exists(/databases/$(database)/documents/shared_resources/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId))
+                && existsAfter(/databases/$(database)/documents/shared_resources/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId))
+                && getAfter(/databases/$(database)/documents/shared_resources/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.authorUid == userId
+                && 'description' in getAfter(/databases/$(database)/documents/shared_resources/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data
+                && getAfter(/databases/$(database)/documents/shared_resources/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.description.size() >= 20)
+            ))
+          ||
+          // Action 2: Owner Spends EDU (Lock Bounty or Redeem Reward)
+          (isOwner(userId)
+            && incoming().totalEarned == existing().totalEarned
+            && incoming().balance < existing().balance
+            && incoming().balance >= 0
+            && incoming().totalSpent == existing().totalSpent + (existing().balance - incoming().balance)
+            && getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.direction == 'debit'
+            && getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.amount == (existing().balance - incoming().balance)
+            && (
+              (getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceType == 'question_bounty_lock'
+                && existsAfter(/databases/$(database)/documents/community_posts/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)))
+              ||
+              (getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceType == 'resource_bounty_lock'
+                && existsAfter(/databases/$(database)/documents/resource_requests/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)))
+              ||
+              (getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceType == 'reward_redemption'
+                && existsAfter(/databases/$(database)/documents/reward_redemptions/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)))
+            ))
+          ||
+          // Action 3: Peer Bounty Payout (Question Solution or Resource Request Release)
+          (!isOwner(userId)
+            && incoming().totalSpent == existing().totalSpent
+            && incoming().balance > existing().balance
+            && (incoming().balance - existing().balance) <= 500
+            && incoming().totalEarned == existing().totalEarned + (incoming().balance - existing().balance)
+            && getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.direction == 'credit'
+            && getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.amount == (incoming().balance - existing().balance)
+            && (
+              (getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceType == 'question_bounty_payout'
+                && get(/databases/$(database)/documents/community_posts/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.authorUid == request.auth.uid
+                && get(/databases/$(database)/documents/community_posts/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.bountyStatus == 'open'
+                && get(/databases/$(database)/documents/community_posts/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.bountyAmount == (incoming().balance - existing().balance)
+                && getAfter(/databases/$(database)/documents/community_posts/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.bountyStatus == 'awarded'
+                && getAfter(/databases/$(database)/documents/community_posts/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.bountyRecipientUid == userId)
+              ||
+              (getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceType == 'resource_bounty_payout'
+                && get(/databases/$(database)/documents/resource_requests/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.requesterUid == request.auth.uid
+                && get(/databases/$(database)/documents/resource_requests/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.status == 'submitted'
+                && get(/databases/$(database)/documents/resource_requests/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.bountyAmount == (incoming().balance - existing().balance)
+                && getAfter(/databases/$(database)/documents/resource_requests/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.status == 'fulfilled'
+                && getAfter(/databases/$(database)/documents/resource_requests/$(getAfter(/databases/$(database)/documents/edu_token_ledger/$(incoming().lastTxId)).data.sourceRefId)).data.fulfillerUid == userId)
+            ))
+        );
+
+      allow delete: if false;
+    }
+
+    match /edu_token_ledger/{txId} {
+      allow get: if isValidId(txId) && isVerifiedUser() && (isSuperAdmin() || existing().uid == request.auth.uid);
+      allow list: if isVerifiedUser() && (isSuperAdmin() || resource.data.uid == request.auth.uid);
+
+      allow create: if isValidId(txId)
+        && isVerifiedUser()
+        && isValidEduLedgerTx(incoming(), txId)
+        && incoming().createdAt == request.time
+        && getAfter(/databases/$(database)/documents/edu_wallets/$(incoming().uid)).data.lastTxId == txId
+        && (
+          incoming().uid == request.auth.uid ||
+          incoming().sourceType in ['question_bounty_payout', 'resource_bounty_payout']
+        );
+
+      allow update, delete: if false;
+    }
+
+    match /course_enrollments/{enrollmentId} {
+      allow get: if isValidId(enrollmentId) && isVerifiedUser() && (
+        resource == null || existing().uid == request.auth.uid || isSuperAdmin()
+      );
+      allow list: if isVerifiedUser() && (isSuperAdmin() || resource.data.uid == request.auth.uid);
+
+      allow create: if isValidId(enrollmentId)
+        && isVerifiedUser()
+        && isOwner(incoming().uid)
+        && isValidCourseEnrollment(incoming(), enrollmentId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(enrollmentId)
+        && isVerifiedUser()
+        && isOwner(existing().uid)
+        && isValidCourseEnrollment(incoming(), enrollmentId)
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().courseId == existing().courseId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    match /certificates/{certificateId} {
+      allow get: if isValidId(certificateId);
+      allow list: if resource.data.verificationCode is string;
+
+      allow create: if isValidId(certificateId)
+        && isVerifiedUser()
+        && isOwner(incoming().uid)
+        && isValidCourseCertificate(incoming(), certificateId)
+        && incoming().issuedAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    match /quiz_attempts/{attemptId} {
+      allow get: if isValidId(attemptId) && isVerifiedUser() && (
+        resource == null || existing().uid == request.auth.uid || isSuperAdmin()
+      );
+      allow list: if isVerifiedUser() && (isSuperAdmin() || resource.data.uid == request.auth.uid);
+
+      allow create: if isValidId(attemptId)
+        && isVerifiedUser()
+        && isOwner(incoming().uid)
+        && isValidQuizAttempt(incoming(), attemptId)
+        && incoming().completedAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    match /reward_redemptions/{redemptionId} {
+      allow get: if isValidId(redemptionId) && isVerifiedUser() && (
+        resource == null || existing().uid == request.auth.uid || isSuperAdmin()
+      );
+      allow list: if isVerifiedUser() && (isSuperAdmin() || resource.data.uid == request.auth.uid);
+
+      allow create: if isValidId(redemptionId)
+        && isVerifiedUser()
+        && isOwner(incoming().uid)
+        && isValidRewardRedemption(incoming(), redemptionId)
+        && incoming().redeemedAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // 2. /role_invites/{inviteId} — Email-to-Role Invitations
+    // ---------------------------------------------------------
+    match /role_invites/{inviteId} {
+      allow get: if isValidId(inviteId) && isVerifiedUser() && (
+        isSuperAdmin() || existing().email == request.auth.token.email.lower()
+      );
+      allow list: if isVerifiedUser() && (
+        isSuperAdmin() || resource.data.email == request.auth.token.email.lower()
+      );
+
+      allow create: if isValidId(inviteId)
+        && isSuperAdmin()
+        && isValidRoleInvite(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(inviteId)
+        && isVerifiedUser()
+        && isValidRoleInvite(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (existing().email == request.auth.token.email.lower()
+            && existing().status == 'pending'
+            && incoming().status == 'accepted'
+            && incoming().email == existing().email
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(inviteId) && isSuperAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // 3. /institution_slugs/{slug} — Duplicate Prevention Index
+    // ---------------------------------------------------------
+    match /institution_slugs/{slug} {
+      allow get: if isValidId(slug);
+      allow list: if isVerifiedUser() && isAdminStaff();
+
+      allow create: if isValidId(slug)
+        && isSuperAdmin()
+        && isValidInstitutionSlug(incoming())
+        && existsAfter(/databases/$(database)/documents/institutions/$(incoming().institutionId));
+
+      allow update: if false;
+      allow delete: if isValidId(slug) && isSuperAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // 4. /institutions/{institutionId} — Tiered Lifecycle Workflow
+    // ---------------------------------------------------------
+    match /institutions/{institutionId} {
+      allow get: if isValidId(institutionId) && (
+        (existing().publicationStatus == 'published' && existing().isArchived == false) ||
+        isAdminStaff()
+      );
+
+      allow list: if (resource.data.publicationStatus == 'published' && resource.data.isArchived == false)
+        || isAdminStaff();
+
+      // Create: Super Admin ONLY on the live master institutions registry
+      allow create: if isValidId(institutionId)
+        && isSuperAdmin()
+        && isValidInstitution(incoming())
+        && incoming().id == institutionId
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().publicationStatus == 'unpublished'
+        && incoming().isArchived == false
+        && incoming().verificationStatus in ['draft', 'pending_verification']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      // Update: Master Admin controls live records; Scoped Institution Admins propose edits via institution_change_proposals
+      allow update: if isValidId(institutionId)
+        && isVerifiedUser()
+        && isValidInstitution(incoming())
+        && incoming().id == existing().id
+        && incoming().slug == existing().slug
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          // Action A: Edit Core Details & Academic Info (Super Admin ONLY on live records)
+          (isSuperAdmin()
+            && incoming().verificationStatus == existing().verificationStatus
+            && incoming().publicationStatus == existing().publicationStatus
+            && incoming().isArchived == existing().isArchived
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'commonName', 'acronym', 'category', 'level', 'ownership',
+              'state', 'lga', 'city', 'address', 'establishmentYear', 'motto',
+              'websiteUrl', 'email', 'phone', 'logoUrl', 'coverImageUrl', 'description',
+              'accreditationBody', 'accreditationStatus', 'accreditationReference',
+              'chancellorOrPrincipal', 'studentPopulationRange', 'academicStaffCount',
+              'nationalRanking', 'schoolFeesRange', 'sourceReference', 'admissionInfo',
+              'faculties', 'facilities', 'formerNames', 'successorName',
+              'isHistorical', 'isFeatured', 'operationalStatusNote',
+              'updatedBy', 'updatedByName', 'lastUpdated', 'updatedAt'
+            ])
+          )
+          ||
+          // Action B: Submit for Verification
+          (isSuperAdmin()
+            && existing().isArchived == false
+            && existing().verificationStatus in ['draft', 'rejected', 'unverified']
+            && incoming().verificationStatus == 'pending_verification'
+            && incoming().publicationStatus == existing().publicationStatus
+            && incoming().isArchived == existing().isArchived
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'verificationStatus', 'sourceReference', 'updatedBy', 'updatedByName', 'lastUpdated', 'updatedAt'
+            ])
+          )
+          ||
+          // Action C: Verification Approval / Rejection (Verification Admin or Super Admin)
+          ((isVerificationAdmin() || isSuperAdmin())
+            && existing().isArchived == false
+            && incoming().verificationStatus in ['verified', 'rejected', 'flagged', 'pending_verification']
+            && incoming().verifiedBy == request.auth.uid
+            && (
+              (incoming().verificationStatus in ['rejected', 'draft'] && incoming().publicationStatus == 'unpublished') ||
+              (!(incoming().verificationStatus in ['rejected', 'draft']) && incoming().publicationStatus == existing().publicationStatus)
+            )
+            && incoming().isArchived == existing().isArchived
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'verificationStatus', 'publicationStatus', 'verificationNotes',
+              'verifiedBy', 'verifiedByName', 'verifiedAt', 'sourceReference',
+              'updatedBy', 'updatedByName', 'lastUpdated', 'updatedAt'
+            ])
+          )
+          ||
+          // Action D: Public Publication (Super Admin ONLY, requires Verified status)
+          (isSuperAdmin()
+            && existing().verificationStatus == 'verified'
+            && existing().isArchived == false
+            && incoming().publicationStatus == 'published'
+            && incoming().isArchived == false
+            && incoming().publishedBy == request.auth.uid
+            && incoming().verificationStatus == existing().verificationStatus
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'publicationStatus', 'isArchived', 'publishedBy', 'publishedByName', 'publishedAt',
+              'updatedBy', 'updatedByName', 'lastUpdated', 'updatedAt'
+            ])
+          )
+          ||
+          // Action E: Unpublish / Archive / Restore (Super Admin ONLY)
+          (isSuperAdmin()
+            && incoming().publicationStatus in ['unpublished', 'archived']
+            && incoming().verificationStatus == existing().verificationStatus
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'publicationStatus', 'isArchived', 'archivedBy', 'archivedAt',
+              'updatedBy', 'updatedByName', 'lastUpdated', 'updatedAt'
+            ])
+          )
+          ||
+          // Action F: Append-only Student/Candidate Review Submission on Published Institutions
+          (isVerifiedUser()
+            && existing().publicationStatus == 'published'
+            && existing().isArchived == false
+            && incoming().verificationStatus == existing().verificationStatus
+            && incoming().publicationStatus == existing().publicationStatus
+            && incoming().isArchived == existing().isArchived
+            && incoming().reviews is list
+            && (
+              (!('reviews' in existing()) && incoming().reviews.size() == 1) ||
+              ('reviews' in existing() && incoming().reviews.size() == existing().reviews.size() + 1)
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'reviews', 'updatedBy', 'updatedByName', 'lastUpdated', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+
+      // Subcollection: Verification Records
+      match /verification_records/{recordId} {
+        allow get: if isValidId(institutionId) && isValidId(recordId) && isAdminStaff()
+          && exists(/databases/$(database)/documents/institutions/$(institutionId));
+        allow list: if isValidId(institutionId) && isAdminStaff();
+
+        allow create: if isValidId(institutionId)
+          && isValidId(recordId)
+          && isVerifiedUser()
+          && (
+            exists(/databases/$(database)/documents/institutions/$(institutionId)) ||
+            existsAfter(/databases/$(database)/documents/institutions/$(institutionId))
+          )
+          && (isVerificationAdmin() || isSuperAdmin())
+          && isValidVerificationRecord(incoming(), institutionId);
+
+        allow update, delete: if false;
+      }
+    }
+
+    // ---------------------------------------------------------
+    // 5. /audit_logs/{logId} — Immutable Administrative Audit Trail
+    // ---------------------------------------------------------
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && (isSuperAdmin() || isVerificationAdmin() || isInstitutionAdmin());
+      allow list: if isSuperAdmin() || isVerificationAdmin() || isInstitutionAdmin();
+
+      allow create: if isValidId(logId)
+        && (isSuperAdmin() || isInstitutionAdmin() || isVerificationAdmin() || isEditor())
+        && isValidAuditLog(incoming(), logId);
+
+      allow update, delete: if false;
+    }
+  }
+}

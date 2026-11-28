@@ -15,8 +15,8 @@ export const Footer: React.FC = () => {
   return (
     <footer className="bg-slate-950 text-slate-400 border-t border-slate-800 text-sm">
       {/* Top Advisory Banner */}
-      <div className="bg-slate-900/80 border-b border-slate-800/80 py-3 px-4">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between text-xs text-slate-400 gap-2">
+      <div className="bg-slate-900/80 border-b border-slate-800/80 py-3">
+        <div className="app-container flex flex-col sm:flex-row items-center justify-between text-xs text-slate-400 gap-2">
           <div className="flex items-center gap-2 text-center sm:text-left">
             <ShieldCheck className="w-4 h-4 text-teal-400 shrink-0" />
             <span>
@@ -29,8 +29,8 @@ export const Footer: React.FC = () => {
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-8">
+      <div className="app-container py-12">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-8">
           
           {/* Col 1: Platform Wordmark & Mission */}
           <div className="lg:col-span-2 space-y-4">
@@ -128,6 +128,17 @@ export const Footer: React.FC = () => {
                 <button
                   onClick={() => {
                     setSelectedInstitutionId(null);
+                    setCurrentTab('career_guide');
+                  }}
+                  className="hover:text-white transition-colors text-left text-teal-400 font-medium"
+                >
+                  AI Career & Course Guide
+                </button>
+              </li>
+              <li>
+                <button
+                  onClick={() => {
+                    setSelectedInstitutionId(null);
                     setCurrentTab('admissions');
                   }}
                   className="hover:text-white transition-colors text-left"
@@ -183,11 +194,44 @@ export const Footer: React.FC = () => {
                 <button
                   onClick={() => {
                     setSelectedInstitutionId(null);
+                    setCurrentTab('academy');
+                  }}
+                  className="hover:text-white transition-colors text-left"
+                >
+                  Learning Academy &amp; Certificates
+                </button>
+              </li>
+              <li>
+                <button
+                  onClick={() => {
+                    setSelectedInstitutionId(null);
+                    setCurrentTab('rewards');
+                  }}
+                  className="hover:text-white transition-colors text-left"
+                >
+                  Edu Token Rewards Store
+                </button>
+              </li>
+              <li>
+                <button
+                  onClick={() => {
+                    setSelectedInstitutionId(null);
+                    setCurrentTab('community');
+                  }}
+                  className="hover:text-white transition-colors text-left"
+                >
+                  Student Community &amp; Bounties
+                </button>
+              </li>
+              <li>
+                <button
+                  onClick={() => {
+                    setSelectedInstitutionId(null);
                     setCurrentTab('resources');
                   }}
                   className="hover:text-white transition-colors text-left"
                 >
-                  Syllabi & Past Benchmarks
+                  Academic Materials &amp; Syllabi
                 </button>
               </li>
             </ul>
@@ -203,11 +247,11 @@ export const Footer: React.FC = () => {
                 <button
                   onClick={() => {
                     setSelectedInstitutionId(null);
-                    setCurrentTab('admin');
+                    setCurrentTab('registrar_portal');
                   }}
                   className="hover:text-white transition-colors text-left text-teal-400 font-medium"
                 >
-                  Institution Registrar Portal
+                  School Registrar Access Desk
                 </button>
               </li>
               <li>
@@ -241,7 +285,7 @@ export const Footer: React.FC = () => {
                   onClick={() =>
                     setInfoModal({
                       title: 'Privacy Policy & NDPR Compliance',
-                      body: 'EduSphere Nigeria adheres to the Nigeria Data Protection Act (NDPA) and NDPR principles. When operating in Demonstration Mode, user preferences and edits are stored locally in browser storage; when connected to Supabase, Row Level Security (RLS) restricts write operations strictly to authenticated stakeholders.',
+                      body: 'EduSphere Nigeria adheres to the Nigeria Data Protection Act (NDPA) and NDPR principles. Institutional records, verification trails, and user watchlists are persisted in Google Cloud Firestore with strict Firebase Security Rules enforcing role-based access control across all write operations.',
                     })
                   }
                   className="hover:text-white transition-colors text-left"

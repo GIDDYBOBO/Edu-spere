@@ -19,12 +19,12 @@ export const NewsView: React.FC = () => {
   });
 
   return (
-    <div className="min-h-screen bg-slate-50 py-8">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+    <div className="view-shell">
+      <div className="app-container view-stack">
         
         {/* Header Hero */}
-        <div className="bg-slate-900 text-white rounded-2xl p-6 sm:p-8 border border-slate-800 space-y-3">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-400">
+        <div className="hero-card-centered">
+          <div className="flex items-center justify-center flex-wrap gap-2 text-xs font-semibold uppercase tracking-wider text-teal-400">
             <span>Journalism & Official Bulletins</span>
             <span>·</span>
             <span>Higher Education in Nigeria</span>
@@ -32,13 +32,13 @@ export const NewsView: React.FC = () => {
           <h1 className="text-2xl sm:text-4xl font-bold tracking-tight">
             Education News & Regulatory Intelligence
           </h1>
-          <p className="text-sm text-slate-300 max-w-2xl leading-relaxed">
+          <p className="text-sm text-slate-300 max-w-2xl mx-auto leading-relaxed">
             In-depth reporting on NUC accreditation guidelines, university senate resolutions, academic union updates, and research breakthroughs across Nigerian campuses.
           </p>
         </div>
 
         {/* Filter categories */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-2 text-xs">
+        <div className="flex flex-wrap items-center justify-center gap-2 pb-1 text-xs">
           {categories.map((cat) => (
             <button
               key={cat}
@@ -55,7 +55,7 @@ export const NewsView: React.FC = () => {
         </div>
 
         {/* News Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="responsive-grid-3">
           {filteredNews.map((article) => (
             <div
               key={article.id}

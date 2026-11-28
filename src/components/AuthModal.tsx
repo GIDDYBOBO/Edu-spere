@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { Shield, X, Lock, Mail, LogOut, UserCheck, AlertCircle } from 'lucide-react';
+import { User, X, LogOut, AlertCircle, Chrome, GraduationCap, ArrowRight } from 'lucide-react';
 
 export const AuthModal: React.FC = () => {
   const {
@@ -8,41 +8,25 @@ export const AuthModal: React.FC = () => {
     setIsAuthModalOpen,
     isAuthenticated,
     currentUser,
-    loginUser,
+    signInWithGoogle,
     logoutUser,
-    isLiveSupabase,
     setCurrentTab,
   } = useApp();
 
-  const [email, setEmail] = useState('tolu.adeleke@edusphere.ng');
-  const [password, setPassword] = useState('edusphere2026');
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   if (!isAuthModalOpen) return null;
 
-  const demoAccounts = [
-    { label: 'Super Admin', email: 'tolu.adeleke@edusphere.ng', scope: 'Full Platform Governance' },
-    { label: 'Institution Admin (UI)', email: 'k.adebowale@ui.edu.ng', scope: 'University of Ibadan Only' },
-    { label: 'Institution Admin (UNILAG)', email: 'vc@unilag.edu.ng', scope: 'University of Lagos Only' },
-    { label: 'Editorial Staff', email: 'babatunde.alabi@guardian.ng', scope: 'News & Reports Review' },
-    { label: 'Student / Candidate', email: 'chidinma.eze@gmail.com', scope: 'Public Registry & Reviews' },
-  ];
-
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleGoogleLogin = async () => {
     setErrorMsg('');
-    if (!email.trim() || !password.trim()) {
-      setErrorMsg('Please enter both email address and password.');
-      return;
-    }
     setSubmitting(true);
-    const ok = await loginUser(email, password);
+    const ok = await signInWithGoogle();
     setSubmitting(false);
     if (ok) {
       setIsAuthModalOpen(false);
     } else {
-      setErrorMsg('Invalid email or password. Select one of the verified demonstration accounts below or enter valid Supabase credentials.');
+      setErrorMsg('Google sign-in could not be completed. Please allow popups for this site and select a valid Google account.');
     }
   };
 
@@ -52,11 +36,11 @@ export const AuthModal: React.FC = () => {
         <div className="flex items-start justify-between border-b border-slate-200 pb-3">
           <div className="space-y-0.5">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-teal-700">
-              <Shield className="w-3.5 h-3.5" />
-              <span>{isLiveSupabase ? 'Supabase Authentication' : 'Demonstration Session Access'}</span>
+              <GraduationCap className="w-3.5 h-3.5" />
+              <span>EduSphere Nigeria Account</span>
             </div>
             <h3 className="text-lg font-bold text-slate-900">
-              {isAuthenticated ? 'Active Account & Security' : 'Sign In to EduSphere Nigeria'}
+              {isAuthenticated ? 'Your Member Account' : 'Sign In to EduSphere Nigeria'}
             </h3>
           </div>
           <button
@@ -70,37 +54,33 @@ export const AuthModal: React.FC = () => {
 
         {isAuthenticated && (
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5 text-xs">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-slate-500">Signed in as:</span>
-              <strong className="text-slate-900">{currentUser.fullName}</strong>
+              <strong className="text-slate-900 text-right">{currentUser.fullName}</strong>
             </div>
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-slate-500">Email:</span>
-              <span className="font-mono text-slate-700">{currentUser.email}</span>
+              <span className="font-mono text-slate-700 text-right break-all">{currentUser.email}</span>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="text-slate-500">Assigned Role:</span>
-              <span className="capitalize font-semibold text-teal-800">{currentUser.role.replace('_', ' ')}</span>
-            </div>
-            {currentUser.institutionId && (
-              <div className="flex items-center justify-between">
-                <span className="text-slate-500">Institutional Scope:</span>
-                <span className="font-mono text-slate-700">{currentUser.institutionId}</span>
+            {currentUser.schoolName && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500">School:</span>
+                <span className="font-medium text-teal-800 text-right">{currentUser.schoolName}</span>
               </div>
             )}
 
             <div className="pt-2 flex items-center gap-2">
-              {(currentUser.role === 'super_admin' || currentUser.role === 'institution_admin' || currentUser.role === 'editor') && (
-                <button
-                  onClick={() => {
-                    setIsAuthModalOpen(false);
-                    setCurrentTab('admin');
-                  }}
-                  className="flex-1 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-semibold transition-colors"
-                >
-                  Open Admin Portal
-                </button>
-              )}
+              <button
+                onClick={() => {
+                  setIsAuthModalOpen(false);
+                  setCurrentTab('profile');
+                }}
+                className="flex-1 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-semibold flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <User className="w-3.5 h-3.5 text-teal-400" />
+                <span>Edit My Profile</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
               <button
                 onClick={async () => {
                   await logoutUser();
@@ -115,11 +95,7 @@ export const AuthModal: React.FC = () => {
           </div>
         )}
 
-        <form onSubmit={handleLogin} className="space-y-3.5 text-xs">
-          <div className="text-slate-600 font-medium">
-            {isAuthenticated ? 'Switch or Sign In with Another Account:' : 'Enter institutional or stakeholder credentials:'}
-          </div>
-
+        <div className="space-y-3.5 text-xs">
           {errorMsg && (
             <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded-lg flex items-start gap-2 text-[11px]">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -127,71 +103,28 @@ export const AuthModal: React.FC = () => {
             </div>
           )}
 
-          <div>
-            <label className="block text-slate-700 font-semibold mb-1">Email Address</label>
-            <div className="relative">
-              <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@institution.edu.ng"
-                className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-600"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-slate-700 font-semibold mb-1">Password / Access Passkey</label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter password (min. 4 chars in demo)"
-                className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-600"
-              />
-            </div>
-          </div>
+          <p className="text-slate-600 leading-relaxed">
+            {isAuthenticated
+              ? 'Switch Google accounts or update your school profile, privacy settings, and saved watchlist.'
+              : 'Sign in with Google to save schools to your Watchlist, set up your student or alumni profile, join study communities, and share academic materials.'}
+          </p>
 
           <button
-            type="submit"
+            type="button"
             disabled={submitting}
-            className="w-full py-2.5 bg-teal-700 hover:bg-teal-800 text-white rounded-lg font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-sm disabled:opacity-50"
+            onClick={handleGoogleLogin}
+            className="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-semibold flex items-center justify-center gap-2 transition-colors shadow-sm disabled:opacity-50"
           >
-            <UserCheck className="w-4 h-4" />
-            <span>{submitting ? 'Authenticating...' : 'Sign In'}</span>
+            <Chrome className="w-4 h-4 text-teal-400" />
+            <span>
+              {submitting
+                ? 'Connecting Google Sign-In...'
+                : isAuthenticated
+                  ? 'Switch Google Account'
+                  : 'Continue with Google'}
+            </span>
           </button>
-        </form>
-
-        {!isLiveSupabase && (
-          <div className="pt-3 border-t border-slate-200 space-y-2">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Demonstration Quick-Fill Accounts
-            </div>
-            <div className="space-y-1.5 max-h-40 overflow-y-auto">
-              {demoAccounts.map((acc) => (
-                <button
-                  key={acc.email}
-                  type="button"
-                  onClick={() => {
-                    setEmail(acc.email);
-                    setPassword('edusphere2026');
-                    setErrorMsg('');
-                  }}
-                  className="w-full text-left px-3 py-2 bg-slate-50 hover:bg-teal-50 border border-slate-200 hover:border-teal-300 rounded-lg text-[11px] flex items-center justify-between transition-colors"
-                >
-                  <div>
-                    <strong className="text-slate-900 block">{acc.label}</strong>
-                    <span className="text-slate-500 font-mono">{acc.email}</span>
-                  </div>
-                  <span className="text-teal-700 font-medium text-[10px]">{acc.scope}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+        </div>
       </div>
     </div>
   );

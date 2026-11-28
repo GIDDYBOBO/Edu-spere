@@ -18,7 +18,13 @@ import { RankingsView } from './components/RankingsView';
 import { StudentsLecturersView } from './components/StudentsLecturersView';
 import { ResourcesView } from './components/ResourcesView';
 import { CommunityView } from './components/CommunityView';
+import { CareerGuideView } from './components/CareerGuideView';
+import { ProfileView } from './components/ProfileView';
+import { RegistrarPortalView } from './components/RegistrarPortalView';
+import { LearningAcademyView } from './components/LearningAcademyView';
+import { EduWalletView } from './components/EduWalletView';
 import { AuthModal } from './components/AuthModal';
+import { FirebaseErrorBoundary } from './components/FirebaseErrorBoundary';
 import { CheckCircle2, AlertCircle, Info, X, Bookmark } from 'lucide-react';
 
 const MainContent: React.FC = () => {
@@ -31,7 +37,8 @@ const MainContent: React.FC = () => {
     setWatchlistDrawerOpen,
     publicInstitutions,
     openInstitutionProfile,
-    toggleWatchlist
+    toggleWatchlist,
+    isAuthenticated,
   } = useApp();
 
   const bookmarkedInstitutions = publicInstitutions.filter((i) => watchlist.includes(i.id));
@@ -47,6 +54,8 @@ const MainContent: React.FC = () => {
         return <HomeView />;
       case 'schools':
         return <DirectoryView />;
+      case 'career_guide':
+        return <CareerGuideView />;
       case 'admissions':
         return <AdmissionsJambView />;
       case 'scholarships':
@@ -61,6 +70,14 @@ const MainContent: React.FC = () => {
         return <ResourcesView />;
       case 'community':
         return <CommunityView />;
+      case 'academy':
+        return <LearningAcademyView />;
+      case 'rewards':
+        return <EduWalletView />;
+      case 'profile':
+        return <ProfileView />;
+      case 'registrar_portal':
+        return <RegistrarPortalView />;
       case 'admin':
         return <AdminDashboard />;
       default:
@@ -87,15 +104,17 @@ const MainContent: React.FC = () => {
       <Header />
 
       {/* Primary Main Viewport */}
-      <main className="flex-1">
-        {renderView()}
+      <main className="flex-1 w-full">
+        <div className="app-container py-6 sm:py-8 lg:py-10">
+          {renderView()}
+        </div>
       </main>
 
       {/* Bottom Footer */}
       <Footer />
 
-      {/* Floating Quick Watchlist Drawer Toggle */}
-      {watchlist.length > 0 && (
+      {/* Floating Quick Watchlist Drawer Toggle (Only visible when signed in with items) */}
+      {isAuthenticated && watchlist.length > 0 && (
         <button
           onClick={() => setWatchlistDrawerOpen(true)}
           className="fixed bottom-6 left-6 z-40 bg-teal-800 hover:bg-teal-700 text-white px-3.5 py-2 rounded-full shadow-xl flex items-center gap-2 text-xs font-semibold border border-teal-600 transition-transform hover:scale-105"
@@ -109,7 +128,7 @@ const MainContent: React.FC = () => {
       )}
 
       {/* Watchlist Modal / Drawer */}
-      {watchlistDrawerOpen && (
+      {isAuthenticated && watchlistDrawerOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 space-y-4 max-h-[85vh] flex flex-col">
             <div className="flex justify-between items-center border-b border-slate-200 pb-3">
@@ -181,8 +200,10 @@ const MainContent: React.FC = () => {
 
 export default function App() {
   return (
-    <AppProvider>
-      <MainContent />
-    </AppProvider>
+    <FirebaseErrorBoundary>
+      <AppProvider>
+        <MainContent />
+      </AppProvider>
+    </FirebaseErrorBoundary>
   );
 }

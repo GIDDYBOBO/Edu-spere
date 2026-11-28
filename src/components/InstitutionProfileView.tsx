@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import {
   EDUCATION_LEVEL_LABELS,
@@ -22,10 +22,17 @@ import {
   Flag,
   X,
   Shield,
+  Compass,
+  ArrowRight,
+  Loader2,
+  Users,
+  GraduationCap,
 } from 'lucide-react';
-import { DataReport } from '../types';
+import { DataReport, Institution, PublicStudentProfile } from '../types';
 import { getRegulatoryAccreditationStatus } from '../services/institutionService';
+import { fetchPublicProfilesForSchool } from '../services/firestoreInstitutionService';
 import { MEDIA_ASSETS, resolveImageUrl } from '../lib/media';
+import { CampusTourCarousel } from './CampusTourCarousel';
 
 export const InstitutionProfileView: React.FC = () => {
   const {
@@ -40,17 +47,49 @@ export const InstitutionProfileView: React.FC = () => {
     toggleWatchlist,
     showToast,
     currentUser,
+    isAuthenticated,
     addReview,
-    submitDataReport
+    submitDataReport,
+    fetchInstitutionBySlugOrId,
+    isLoadingInstitutions,
   } = useApp();
 
-  const matchedInstitution = institutions.find(
+  const [fetchedInstitution, setFetchedInstitution] = useState<Institution | null>(null);
+  const [fetchingProfile, setFetchingProfile] = useState<boolean>(false);
+  const [schoolMembers, setSchoolMembers] = useState<PublicStudentProfile[]>([]);
+
+  const listMatch = institutions.find(
     (i) => i.id === selectedInstitutionId || i.slug === selectedInstitutionId
   );
 
+  useEffect(() => {
+    let active = true;
+    if (!selectedInstitutionId || listMatch) {
+      setFetchedInstitution(null);
+      setFetchingProfile(false);
+      return;
+    }
+    setFetchingProfile(true);
+    fetchInstitutionBySlugOrId(selectedInstitutionId)
+      .then((res) => {
+        if (active) setFetchedInstitution(res);
+      })
+      .finally(() => {
+        if (active) setFetchingProfile(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedInstitutionId, listMatch, fetchInstitutionBySlugOrId]);
+
+  const matchedInstitution = listMatch || fetchedInstitution || undefined;
+
   const canPreviewUnpublished = matchedInstitution
     ? currentUser.role === 'super_admin' ||
-      (currentUser.role === 'institution_admin' && currentUser.institutionId === matchedInstitution.id)
+      currentUser.role === 'verification_admin' ||
+      (currentUser.role === 'institution_admin' &&
+        (currentUser.institutionId === matchedInstitution.id ||
+          matchedInstitution.createdBy === currentUser.id))
     : false;
 
   const isPubliclyVisible = matchedInstitution
@@ -60,6 +99,24 @@ export const InstitutionProfileView: React.FC = () => {
   const institution = matchedInstitution && (isPubliclyVisible || canPreviewUnpublished)
     ? matchedInstitution
     : undefined;
+
+  useEffect(() => {
+    if (!institution?.name) {
+      setSchoolMembers([]);
+      return;
+    }
+    let active = true;
+    fetchPublicProfilesForSchool(institution.name, institution.id)
+      .then((list) => {
+        if (active) setSchoolMembers(list);
+      })
+      .catch(() => {
+        if (active) setSchoolMembers([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [institution?.id, institution?.name]);
 
   // 14 Required Sections
   const profileSections = [
@@ -90,6 +147,15 @@ export const InstitutionProfileView: React.FC = () => {
   const [reportCategory, setReportCategory] = useState<DataReport['category']>('Cut-Off Mark');
   const [reportDetails, setReportDetails] = useState('');
   const [reportCorrection, setReportCorrection] = useState('');
+
+  if (!institution && (fetchingProfile || isLoadingInstitutions)) {
+    return (
+      <div className="max-w-4xl mx-auto py-16 px-4 text-center space-y-3">
+        <Loader2 className="w-7 h-7 animate-spin text-teal-700 mx-auto" />
+        <p className="text-xs text-slate-500">Retrieving institution record from Cloud Firestore...</p>
+      </div>
+    );
+  }
 
   if (!institution) {
     return (
@@ -168,11 +234,11 @@ export const InstitutionProfileView: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-16">
+    <div className="w-full view-stack">
       
       {/* 1. TOP BREADCRUMB & RETURN BAR */}
-      <div className="bg-white border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between text-xs">
+      <div className="bg-white border border-slate-200 rounded-xl shadow-sm">
+        <div className="app-container px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
           <button
             onClick={() => setSelectedInstitutionId(null)}
             className="flex items-center gap-1.5 text-slate-600 hover:text-teal-700 font-medium transition-colors"
@@ -197,25 +263,27 @@ export const InstitutionProfileView: React.FC = () => {
             >
               <Share2 className="w-3.5 h-3.5" />
             </button>
-            <button
-              onClick={() => toggleWatchlist(institution.id)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-medium transition-colors ${
-                bookmarked
-                  ? 'bg-teal-700 text-white border-teal-700'
-                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-              }`}
-            >
-              <Bookmark className={`w-3.5 h-3.5 ${bookmarked ? 'fill-current' : ''}`} />
-              <span>{bookmarked ? 'Saved to Watchlist' : 'Add to Watchlist'}</span>
-            </button>
+            {isAuthenticated && (
+              <button
+                onClick={() => toggleWatchlist(institution.id)}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-medium transition-colors ${
+                  bookmarked
+                    ? 'bg-teal-700 text-white border-teal-700'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                <Bookmark className={`w-3.5 h-3.5 ${bookmarked ? 'fill-current' : ''}`} />
+                <span>{bookmarked ? 'Saved to Watchlist' : 'Add to Watchlist'}</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
 
       {/* UNPUBLISHED ADMIN PREVIEW BANNER */}
       {!isPubliclyVisible && canPreviewUnpublished && (
-        <div className="bg-amber-950 text-amber-100 border-b border-amber-800">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+        <div className="bg-amber-950 text-amber-100 border border-amber-800 rounded-xl">
+          <div className="app-container px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2">
               <Shield className="w-4 h-4 text-amber-400 shrink-0" />
               <span>
@@ -229,18 +297,27 @@ export const InstitutionProfileView: React.FC = () => {
                 </strong>
               </span>
             </div>
-            <button
-              onClick={() => setCurrentTab('admin')}
-              className="self-start sm:self-auto px-3 py-1 bg-amber-400 text-slate-950 font-semibold rounded hover:bg-amber-300 transition-colors"
-            >
-              Manage in Admin Dashboard
-            </button>
+            {currentUser.role === 'institution_admin' ? (
+              <button
+                onClick={() => setCurrentTab('registrar_portal')}
+                className="self-start sm:self-auto px-3 py-1 bg-amber-400 text-slate-950 font-semibold rounded hover:bg-amber-300 transition-colors"
+              >
+                Open Registrar Update Desk
+              </button>
+            ) : (
+              <button
+                onClick={() => setCurrentTab('admin')}
+                className="self-start sm:self-auto px-3 py-1 bg-amber-400 text-slate-950 font-semibold rounded hover:bg-amber-300 transition-colors"
+              >
+                Review Record
+              </button>
+            )}
           </div>
         </div>
       )}
 
       {/* 2. PROFILE HERO BANNER & ESSENTIAL HEADER */}
-      <div className="bg-slate-900 text-white relative">
+      <div className="bg-slate-900 text-white relative rounded-2xl overflow-hidden border border-slate-800 shadow-sm">
         <div className="h-64 sm:h-80 w-full overflow-hidden relative">
           <img
             src={resolveImageUrl(institution.coverImageUrl, MEDIA_ASSETS.campusBuilding)}
@@ -256,12 +333,12 @@ export const InstitutionProfileView: React.FC = () => {
           <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-900/60 to-transparent" />
         </div>
 
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 -mt-24 sm:-mt-28 relative z-10 pb-8">
+        <div className="app-container px-4 sm:px-6 lg:px-8 -mt-24 sm:-mt-28 relative z-10 pb-8">
           <div className="flex flex-col md:flex-row items-start md:items-end justify-between gap-6">
             
-            <div className="flex items-start gap-4 max-w-3xl">
+            <div className="flex items-start gap-4 max-w-3xl min-w-0">
               {institution.logoUrl && (
-                <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-white p-1.5 shadow-lg border border-slate-200 shrink-0 hidden sm:flex items-center justify-center overflow-hidden">
+                <div className="w-14 h-14 sm:w-20 sm:h-20 rounded-xl bg-white p-1.5 shadow-lg border border-slate-200 shrink-0 flex items-center justify-center overflow-hidden">
                   <img
                     src={resolveImageUrl(institution.logoUrl, MEDIA_ASSETS.campusBuilding)}
                     alt={`${institution.acronym || institution.name} Logo`}
@@ -411,8 +488,8 @@ export const InstitutionProfileView: React.FC = () => {
       </div>
 
       {/* 3. 14-SECTION SEGMENTED NAVIGATION BAR */}
-      <div className="sticky top-16 z-30 bg-white border-b border-slate-200 shadow-sm overflow-x-auto scrollbar-none">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div className="sticky top-16 z-30 bg-white border border-slate-200 rounded-xl shadow-sm overflow-x-auto scrollbar-none">
+        <div className="app-container px-3">
           <nav className="flex items-center gap-1 sm:gap-2 py-2 min-w-max">
             {profileSections.map((sec) => {
               const isActive = activeSection === sec.id;
@@ -435,7 +512,7 @@ export const InstitutionProfileView: React.FC = () => {
       </div>
 
       {/* 4. ACTIVE SECTION CONTENT VIEWPORT */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className="app-container">
         
         {/* SECTION 1: OVERVIEW */}
         {activeSection === 'overview' && (
@@ -541,6 +618,92 @@ export const InstitutionProfileView: React.FC = () => {
                   {regulatoryBadge.summary}
                 </p>
               </div>
+
+              {/* Virtual Campus Tour Launch Card */}
+              <div className="bg-slate-900 text-white border border-slate-800 rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-5 items-center">
+                <div className="sm:col-span-2 aspect-[16/10] sm:aspect-auto sm:h-full bg-slate-800 overflow-hidden">
+                  <img
+                    src={MEDIA_ASSETS.tourStudentQuad}
+                    alt={`${institution.name} virtual campus tour preview`}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <div className="sm:col-span-3 p-5 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-teal-300 uppercase tracking-wider">
+                    <Compass className="w-3.5 h-3.5" />
+                    <span>Interactive Virtual Campus Tour</span>
+                  </div>
+                  <h3 className="text-base font-bold text-white leading-snug">
+                    Explore {institution.acronym || institution.name} Campus Facilities
+                  </h3>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    Swipe through AI-generated campus facility previews covering the central quadrangle, research library, laboratories, lecture auditorium, and sports complex.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('facilities')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold rounded-lg transition-colors"
+                  >
+                    <span>Launch Virtual Tour</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Verified Students & Alumni Connected to This School */}
+              <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                      <Users className="w-4 h-4 text-teal-700" />
+                      <span>Students &amp; Alumni on EduSphere ({schoolMembers.length})</span>
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Members who have publicly affiliated with {institution.name}.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCurrentTab('profile')}
+                    className="text-xs font-semibold text-teal-700 hover:underline"
+                  >
+                    Add Yourself →
+                  </button>
+                </div>
+
+                {schoolMembers.length === 0 ? (
+                  <p className="text-xs text-slate-500">
+                    No student or alumni profiles listed for {institution.acronym || institution.name} yet.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    {schoolMembers.map((member) => (
+                      <div key={member.uid} className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <strong className="text-slate-900">{member.fullName}</strong>
+                          <span className="text-[11px] font-medium text-teal-700">
+                            {member.academicStatus || 'Student'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-600 flex items-center gap-1">
+                          <GraduationCap className="w-3 h-3 text-teal-700 shrink-0" />
+                          <span>{member.schoolName}</span>
+                        </div>
+                        {member.courseOfStudy && (
+                          <div className="text-[11px] text-slate-600">Course: {member.courseOfStudy}</div>
+                        )}
+                        {member.studyLevelOrGradYear && (
+                          <div className="text-[11px] text-slate-500">Class / Level: {member.studyLevelOrGradYear}</div>
+                        )}
+                        {member.bio && (
+                          <p className="text-[11px] text-slate-500 italic line-clamp-2">&ldquo;{member.bio}&rdquo;</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Sidebar Contact & Address Info */}
@@ -578,6 +741,27 @@ export const InstitutionProfileView: React.FC = () => {
                       <span className={institution.phone ? 'text-slate-900 font-mono' : 'text-slate-500 italic'}>
                         {institution.phone || 'Information has not yet been verified or published.'}
                       </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-start gap-2.5">
+                    <Globe className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <span className="text-slate-500 block">Official Website</span>
+                      {institution.websiteUrl ? (
+                        <a
+                          href={institution.websiteUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-teal-700 hover:underline font-mono break-all"
+                        >
+                          {institution.websiteUrl}
+                        </a>
+                      ) : (
+                        <span className="text-slate-500 italic">
+                          Information has not yet been verified or published.
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1078,34 +1262,40 @@ export const InstitutionProfileView: React.FC = () => {
 
         {/* SECTION 13: FACILITIES */}
         {activeSection === 'facilities' && (
-          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
-            <div>
-              <h2 className="text-lg font-bold text-slate-900">
-                Campus Infrastructure & Academic Facilities
-              </h2>
-              <p className="text-xs text-slate-600 mt-1">
-                Verified laboratories, e-libraries, student halls, and sporting complexes.
-              </p>
-            </div>
+          <div className="space-y-6">
+            <CampusTourCarousel institution={institution} />
 
-            {institution.facilities && institution.facilities.length > 0 ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {institution.facilities.map((fac) => (
-                  <div key={fac.id} className="border border-slate-200 rounded-lg p-4 space-y-2 text-xs">
-                    <div className="flex justify-between items-center">
-                      <span className="font-semibold text-teal-800">{fac.category}</span>
-                      <span className="text-teal-700 font-medium">Verified Facility</span>
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  Campus Infrastructure & Academic Facilities
+                </h2>
+                <p className="text-xs text-slate-600 mt-1">
+                  Verified laboratories, e-libraries, student halls, and sporting complexes registered for {institution.name}.
+                </p>
+              </div>
+
+              {institution.facilities && institution.facilities.length > 0 ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {institution.facilities.map((fac) => (
+                    <div key={fac.id} className="border border-slate-200 rounded-lg p-4 space-y-2 text-xs">
+                      <div className="flex justify-between items-center">
+                        <span className="font-semibold text-teal-800">{fac.category}</span>
+                        <span className="text-teal-700 font-medium">
+                          {fac.verified ? 'Verified Facility' : 'Listed Facility'}
+                        </span>
+                      </div>
+                      <h3 className="text-sm font-bold text-slate-900">{fac.name}</h3>
+                      <p className="text-slate-600">{fac.description}</p>
                     </div>
-                    <h3 className="text-sm font-bold text-slate-900">{fac.name}</h3>
-                    <p className="text-slate-600">{fac.description}</p>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="bg-slate-50 border border-slate-200 rounded-lg p-8 text-center text-xs text-slate-500">
-                Information has not yet been verified or published.
-              </div>
-            )}
+                  ))}
+                </div>
+              ) : (
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-6 text-center text-xs text-slate-500">
+                  Detailed institutional facility inventory has not yet been individually published; use the interactive virtual campus tour above to preview typical campus environments.
+                </div>
+              )}
+            </div>
           </div>
         )}
 

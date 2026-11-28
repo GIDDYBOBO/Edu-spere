@@ -9,7 +9,6 @@ import {
   ExternalLink,
   LayoutGrid,
   List,
-  Plus,
   AlertCircle,
   Loader2
 } from 'lucide-react';
@@ -31,10 +30,11 @@ export const DirectoryView: React.FC = () => {
     watchlist,
     toggleWatchlist,
     isInWatchlist,
-    setCurrentTab
+    isAuthenticated,
   } = useApp();
 
   // Additional granular filter states
+  const [filterOwnership, setFilterOwnership] = useState<string>('all');
   const [filterVerification, setFilterVerification] = useState<string>('all');
   const [filterLga, setFilterLga] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'ranking' | 'name' | 'established' | 'cutoff' | 'updated'>('ranking');
@@ -87,6 +87,11 @@ export const DirectoryView: React.FC = () => {
         return false;
       }
 
+      // Ownership filter
+      if (filterOwnership !== 'all' && inst.ownership !== filterOwnership) {
+        return false;
+      }
+
       // State filter
       if (filterState !== 'all' && inst.state !== filterState) {
         return false;
@@ -122,6 +127,7 @@ export const DirectoryView: React.FC = () => {
     publicInstitutions,
     searchQuery,
     filterLevel,
+    filterOwnership,
     filterState,
     filterLga,
     filterVerification,
@@ -155,6 +161,7 @@ export const DirectoryView: React.FC = () => {
 
   const handleResetAll = () => {
     resetFilters();
+    setFilterOwnership('all');
     setFilterVerification('all');
     setFilterLga('all');
     setSortBy('ranking');
@@ -163,28 +170,26 @@ export const DirectoryView: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 py-8">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+    <div className="view-shell">
+      <div className="app-container view-stack">
         
         {/* Header Breadcrumbs & Title */}
-        <div className="mb-6">
-          <div className="flex items-center gap-2 text-xs text-slate-500 mb-2">
+        <div className="text-center max-w-3xl mx-auto space-y-3">
+          <div className="flex items-center justify-center gap-2 text-xs text-slate-500">
             <span>EduSphere Nigeria</span>
             <span>/</span>
             <span className="text-slate-900 font-medium">Institution Registry & Discovery</span>
           </div>
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-                Explore Educational Institutions
-              </h1>
-              <p className="text-xs sm:text-sm text-slate-600 mt-1">
-                Discover, compare, and inspect verified universities, polytechnics, colleges, and secondary schools nationwide.
-              </p>
-            </div>
-            
-            {/* Quick Actions */}
-            <div className="flex items-center gap-3">
+          <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold text-slate-900 tracking-tight">
+            Explore Educational Institutions
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-600 max-w-2xl mx-auto">
+            Discover, compare, and inspect verified universities, polytechnics, colleges, and secondary schools nationwide.
+          </p>
+          
+          {/* Quick Actions (Watchlist gated behind sign-in) */}
+          {isAuthenticated && (
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
               <button
                 onClick={() => {
                   setOnlyWatchlist(!onlyWatchlist);
@@ -199,16 +204,8 @@ export const DirectoryView: React.FC = () => {
                 <Bookmark className="w-3.5 h-3.5" />
                 <span>My Watchlist ({watchlist.length})</span>
               </button>
-
-              <button
-                onClick={() => setCurrentTab('admin')}
-                className="px-3.5 py-2 text-xs font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg transition-colors flex items-center gap-1.5"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Register Institution</span>
-              </button>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Search & Comprehensive Filters Panel */}
@@ -239,11 +236,11 @@ export const DirectoryView: React.FC = () => {
           </div>
 
           {/* Filter row */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-100 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-2 border-t border-slate-100 text-xs">
 
-            {/* Level */}
+            {/* Level / Institution Type */}
             <div>
-              <label className="block text-slate-500 font-medium mb-1">Education Level</label>
+              <label className="block text-slate-500 font-medium mb-1">Institution Type</label>
               <select
                 value={filterLevel}
                 onChange={(e) => {
@@ -252,12 +249,32 @@ export const DirectoryView: React.FC = () => {
                 }}
                 className="w-full p-2 bg-slate-50 border border-slate-300 rounded-md text-slate-800 focus:outline-none focus:ring-1 focus:ring-teal-600"
               >
-                <option value="all">All Levels</option>
+                <option value="all">All Types</option>
                 {Object.entries(EDUCATION_LEVEL_LABELS).map(([val, label]) => (
                   <option key={val} value={val}>
                     {label}
                   </option>
                 ))}
+              </select>
+            </div>
+
+            {/* Ownership */}
+            <div>
+              <label className="block text-slate-500 font-medium mb-1">Ownership</label>
+              <select
+                value={filterOwnership}
+                onChange={(e) => {
+                  setFilterOwnership(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full p-2 bg-slate-50 border border-slate-300 rounded-md text-slate-800 focus:outline-none focus:ring-1 focus:ring-teal-600"
+              >
+                <option value="all">All Ownerships</option>
+                <option value="Federal">Federal</option>
+                <option value="State">State</option>
+                <option value="Private">Private</option>
+                <option value="Missionary">Missionary</option>
+                <option value="Community">Community</option>
               </select>
             </div>
 
@@ -401,7 +418,7 @@ export const DirectoryView: React.FC = () => {
         {isLoadingInstitutions ? (
           <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-3">
             <Loader2 className="w-7 h-7 animate-spin text-teal-700 mx-auto" />
-            <p className="text-xs text-slate-500">Loading published institutions from PostgreSQL registry...</p>
+            <p className="text-xs text-slate-500">Loading Nigerian educational institutions...</p>
           </div>
         ) : filteredInstitutions.length === 0 ? (
           <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-4">
@@ -413,7 +430,7 @@ export const DirectoryView: React.FC = () => {
                 No institutions found matching criteria
               </h3>
               <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                Try widening your search terms, choosing "All Levels", or resetting your state filter.
+                Try widening your search terms, choosing &quot;All Types&quot;, or resetting your state/ownership filters.
               </p>
             </div>
             <button
@@ -425,7 +442,7 @@ export const DirectoryView: React.FC = () => {
           </div>
         ) : viewMode === 'grid' ? (
           /* Grid View */
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="responsive-grid-3">
             {paginatedInstitutions.map((inst) => {
               const bookmarked = isInWatchlist(inst.id);
               return (
@@ -449,21 +466,35 @@ export const DirectoryView: React.FC = () => {
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/30 to-transparent" />
                       
-                      {/* Watchlist toggle */}
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleWatchlist(inst.id);
-                        }}
-                        className={`absolute top-3 right-3 p-2 rounded-lg backdrop-blur-md transition-colors ${
-                          bookmarked
-                            ? 'bg-teal-600 text-white'
-                            : 'bg-black/40 text-white hover:bg-black/60'
-                        }`}
-                        title={bookmarked ? 'Remove from Watchlist' : 'Save to Watchlist'}
-                      >
-                        <Bookmark className="w-4 h-4 fill-current" />
-                      </button>
+                      {/* Institution Logo Thumbnail */}
+                      {inst.logoUrl && (
+                        <div className="absolute top-3 left-3 w-10 h-10 rounded-lg bg-white/95 p-1 shadow-md border border-slate-200 flex items-center justify-center overflow-hidden">
+                          <img
+                            src={resolveImageUrl(inst.logoUrl, MEDIA_ASSETS.campusBuilding)}
+                            alt={`${inst.acronym || inst.name} Logo`}
+                            className="w-full h-full object-contain"
+                            referrerPolicy="no-referrer"
+                          />
+                        </div>
+                      )}
+
+                      {/* Watchlist toggle (Signed-in users only) */}
+                      {isAuthenticated && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleWatchlist(inst.id);
+                          }}
+                          className={`absolute top-3 right-3 p-2 rounded-lg backdrop-blur-md transition-colors ${
+                            bookmarked
+                              ? 'bg-teal-600 text-white'
+                              : 'bg-black/40 text-white hover:bg-black/60'
+                          }`}
+                          title={bookmarked ? 'Remove from Watchlist' : 'Save to Watchlist'}
+                        >
+                          <Bookmark className="w-4 h-4 fill-current" />
+                        </button>
+                      )}
 
                       {/* Rank tag and City */}
                       <div className="absolute bottom-3 left-3 right-3 text-white">
@@ -585,23 +616,35 @@ export const DirectoryView: React.FC = () => {
                     return (
                       <tr key={inst.id} className="hover:bg-slate-50/80 transition-colors">
                         <td className="py-3 px-4 font-semibold text-slate-900">
-                          <button
-                            onClick={() => openInstitutionProfile(inst.id)}
-                            className="hover:text-teal-700 transition-colors text-left font-semibold"
-                          >
-                            {inst.name}
-                          </button>
-                          {(inst.acronym || inst.formerNames?.[0] || inst.isHistorical) && (
-                            <span className="text-[11px] text-slate-400 block font-normal">
-                              {[
-                                inst.acronym || '',
-                                inst.formerNames?.[0] ? `Formerly ${inst.formerNames[0]}` : '',
-                                inst.isHistorical ? 'Historical / Converted' : '',
-                              ]
-                                .filter(Boolean)
-                                .join(' · ')}
-                            </span>
-                          )}
+                          <div className="flex items-center gap-2.5">
+                            {inst.logoUrl && (
+                              <img
+                                src={resolveImageUrl(inst.logoUrl, MEDIA_ASSETS.campusBuilding)}
+                                alt={`${inst.acronym || inst.name} Logo`}
+                                className="w-7 h-7 rounded object-contain border border-slate-200 bg-white p-0.5 shrink-0"
+                                referrerPolicy="no-referrer"
+                              />
+                            )}
+                            <div>
+                              <button
+                                onClick={() => openInstitutionProfile(inst.id)}
+                                className="hover:text-teal-700 transition-colors text-left font-semibold block"
+                              >
+                                {inst.name}
+                              </button>
+                              {(inst.acronym || inst.formerNames?.[0] || inst.isHistorical) && (
+                                <span className="text-[11px] text-slate-400 block font-normal">
+                                  {[
+                                    inst.acronym || '',
+                                    inst.formerNames?.[0] ? `Formerly ${inst.formerNames[0]}` : '',
+                                    inst.isHistorical ? 'Historical / Converted' : '',
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </span>
+                              )}
+                            </div>
+                          </div>
                         </td>
                         <td className="py-3 px-3 text-slate-600">
                           <div>{EDUCATION_LEVEL_LABELS[inst.level] || inst.level}</div>
@@ -641,13 +684,15 @@ export const DirectoryView: React.FC = () => {
                           </span>
                         </td>
                         <td className="py-3 px-4 text-right space-x-2">
-                          <button
-                            onClick={() => toggleWatchlist(inst.id)}
-                            className="p-1.5 text-slate-400 hover:text-teal-700 transition-colors"
-                            title={bookmarked ? 'Saved to Watchlist' : 'Save to Watchlist'}
-                          >
-                            <Bookmark className={`w-3.5 h-3.5 ${bookmarked ? 'fill-teal-700 text-teal-700' : ''}`} />
-                          </button>
+                          {isAuthenticated && (
+                            <button
+                              onClick={() => toggleWatchlist(inst.id)}
+                              className="p-1.5 text-slate-400 hover:text-teal-700 transition-colors"
+                              title={bookmarked ? 'Saved to Watchlist' : 'Save to Watchlist'}
+                            >
+                              <Bookmark className={`w-3.5 h-3.5 ${bookmarked ? 'fill-teal-700 text-teal-700' : ''}`} />
+                            </button>
+                          )}
                           <button
                             onClick={() => openInstitutionProfile(inst.id)}
                             className="px-2.5 py-1 text-xs font-semibold text-teal-700 bg-teal-50 hover:bg-teal-700 hover:text-white rounded transition-colors"

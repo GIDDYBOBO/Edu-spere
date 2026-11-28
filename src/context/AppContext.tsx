@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import {
   Institution,
   NewsArticle,
@@ -7,13 +8,21 @@ import {
   AuditLog,
   UserProfile,
   UserRole,
+  RoleInvite,
   Review,
   DataReport,
   Course,
   CommunityTopic,
   VerificationStatus,
   VerificationRecord,
+  EduWallet,
+  CourseCertificate,
 } from '../types';
+import {
+  subscribeEduWallet,
+  subscribeUserCertificates,
+  ensureEduWalletExists,
+} from '../services/eduRewardsService';
 import {
   INITIAL_INSTITUTIONS,
   INITIAL_NEWS,
@@ -21,22 +30,39 @@ import {
   INITIAL_ACHIEVEMENTS,
   INITIAL_COMMUNITY_TOPICS,
 } from '../data/initialData';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { auth, googleProvider, extractReadableFirestoreError } from '../lib/firebase';
 import {
-  fetchInstitutionsFromSupabase,
-  fetchAuditLogsFromSupabase,
-  createInstitutionInSupabase,
-  updateInstitutionInSupabase,
-  verifyInstitutionInSupabase,
-  setPublicationStatusInSupabase,
-  addCourseInSupabase,
-  insertAuditLogToSupabase,
-  getInstitutionCompleteness,
-} from '../services/institutionService';
+  syncGoogleUserProfile,
+  listUsersFromFirestore,
+  listRoleInvitesFromFirestore,
+  createRoleInviteInFirestore,
+  updateUserRoleInFirestore,
+  updateUserWatchlistInFirestore,
+  fetchPublishedInstitutionsFromFirestore,
+  fetchAllInstitutionsForAdminFromFirestore,
+  fetchVerificationHistoryForInstitution,
+  fetchInstitutionBySlugOrIdFromFirestore,
+  createInstitutionInFirestore,
+  updateInstitutionInFirestore,
+  submitForVerificationInFirestore,
+  verifyInstitutionInFirestore,
+  publishInstitutionInFirestore,
+  unpublishInstitutionInFirestore,
+  archiveInstitutionInFirestore,
+  restoreInstitutionInFirestore,
+  addCourseToInstitutionInFirestore,
+  addReviewToInstitutionInFirestore,
+  fetchAuditLogsFromFirestore,
+  seedBaselineInstitutionsToFirestore,
+  saveUserProfileAndPublicProjection,
+  ensureBaselineInstitutionInFirestore,
+} from '../services/firestoreInstitutionService';
+import { getInstitutionCompleteness } from '../services/institutionService';
 
 export type NavigationTab =
   | 'home'
   | 'schools'
+  | 'career_guide'
   | 'news'
   | 'admissions'
   | 'scholarships'
@@ -44,6 +70,10 @@ export type NavigationTab =
   | 'students'
   | 'resources'
   | 'community'
+  | 'academy'
+  | 'rewards'
+  | 'registrar_portal'
+  | 'profile'
   | 'admin';
 
 interface ToastNotification {
@@ -63,7 +93,7 @@ interface AppContextType {
   setCurrentTab: (tab: NavigationTab) => void;
   selectedInstitutionId: string | null;
   setSelectedInstitutionId: (id: string | null) => void;
-  openInstitutionProfile: (id: string) => void;
+  openInstitutionProfile: (idOrSlug: string) => void;
 
   // Search & Global Filters
   searchQuery: string;
@@ -74,13 +104,16 @@ interface AppContextType {
   setFilterState: (state: string) => void;
   resetFilters: () => void;
 
-  // Data State
+  // Database-Backed Data State
   institutions: Institution[];
   publicInstitutions: Institution[];
   isLoadingInstitutions: boolean;
   isSavingInstitution: boolean;
   dbError: string | null;
   refreshInstitutions: () => Promise<void>;
+  fetchInstitutionBySlugOrId: (slugOrId: string) => Promise<Institution | null>;
+  loadVerificationHistory: (institutionId: string) => Promise<VerificationRecord[]>;
+  seedBaselineRegistry: () => Promise<ActionResult>;
 
   news: NewsArticle[];
   scholarships: Scholarship[];
@@ -88,6 +121,7 @@ interface AppContextType {
   communityTopics: CommunityTopic[];
   auditLogs: AuditLog[];
   usersList: UserProfile[];
+  roleInvites: RoleInvite[];
   dataReports: DataReport[];
   watchlist: string[];
   watchlistDrawerOpen: boolean;
@@ -120,41 +154,55 @@ interface AppContextType {
   deleteNewsArticle: (id: string) => void;
   addScholarship: (scholarship: Omit<Scholarship, 'id'>) => void;
   deleteScholarship: (id: string) => void;
-  addReview: (institutionId: string, review: Omit<Review, 'id' | 'date'>) => void;
+  addReview: (institutionId: string, review: Omit<Review, 'id' | 'date'>) => Promise<void>;
   addCommunityTopic: (topic: Omit<CommunityTopic, 'id' | 'repliesCount' | 'viewsCount' | 'lastActivity'>) => void;
-  updateUserRole: (userId: string, newRole: UserRole) => void;
+  updateUserRole: (userId: string, newRole: UserRole, institutionId?: string) => Promise<ActionResult>;
+  createRoleInvite: (email: string, role: UserRole, institutionId?: string) => Promise<ActionResult>;
 
   // Data Integrity & Inaccuracy Reporting
   submitDataReport: (report: Omit<DataReport, 'id' | 'timestamp' | 'status'>) => void;
   resolveDataReport: (reportId: string, status: DataReport['status'], notes?: string) => void;
 
-  // Authentication & Session
+  // Authentication & Session (Firebase Google Auth)
   currentUser: UserProfile;
   isAuthenticated: boolean;
+  isAuthReady: boolean;
   isAuthModalOpen: boolean;
   setIsAuthModalOpen: (open: boolean) => void;
-  loginUser: (email: string, passwordOrPin: string) => Promise<boolean>;
+  signInWithGoogle: () => Promise<boolean>;
   logoutUser: () => Promise<void>;
-  switchRole: (role: UserRole) => void;
+  saveUserProfile: (updates: {
+    fullName: string;
+    academicStatus: UserProfile['academicStatus'];
+    schoolName: string;
+    institutionId?: string;
+    courseOfStudy?: string;
+    studyLevelOrGradYear?: string;
+    stateOfOrigin?: string;
+    bio?: string;
+    phone?: string;
+    publicFields: NonNullable<UserProfile['publicFields']>;
+  }) => Promise<ActionResult>;
 
-  // Supabase state
-  isLiveSupabase: boolean;
+  // Phase 2: Edu Token Wallet & Certificates
+  eduWallet: EduWallet | null;
+  userCertificates: CourseCertificate[];
+
+  // Database Connectivity Indicator
+  isLiveDatabase: boolean;
 
   // Notification Toast
   toast: ToastNotification | null;
   showToast: (message: string, type?: 'success' | 'info' | 'warning') => void;
 }
 
-const STORAGE_KEYS = {
-  INSTITUTIONS: 'edusphere_institutions_v4',
-  NEWS: 'edusphere_news_v2',
-  SCHOLARSHIPS: 'edusphere_scholarships_v1',
-  COMMUNITY: 'edusphere_community_v1',
-  USERS: 'edusphere_users_v1',
-  WATCHLIST: 'edusphere_watchlist_v1',
-  AUDIT_LOGS: 'edusphere_audit_logs_v2',
-  AUTH_USER: 'edusphere_auth_user_v1',
-  REPORTS: 'edusphere_data_reports_v1',
+const GUEST_USER: UserProfile = {
+  id: 'guest-visitor',
+  fullName: 'Public Visitor',
+  email: 'visitor@edusphere.ng',
+  role: 'student',
+  stateOfOrigin: 'FCT Abuja',
+  savedInstitutionIds: [],
 };
 
 const INITIAL_REPORTS_DATA: DataReport[] = [
@@ -172,47 +220,34 @@ const INITIAL_REPORTS_DATA: DataReport[] = [
   },
 ];
 
-const GUEST_USER: UserProfile = {
-  id: 'usr-guest',
-  fullName: 'Public Visitor',
-  email: 'visitor@edusphere.ng',
-  role: 'student',
-  stateOfOrigin: 'FCT Abuja',
-  savedInstitutionIds: [],
-};
-
-const INITIAL_USERS_DATA: UserProfile[] = [
-  {
-    id: 'usr-demo-01',
-    fullName: 'Toluwanimi Adeleke',
-    email: 'tolu.adeleke@edusphere.ng',
-    role: 'super_admin',
-    stateOfOrigin: 'Lagos',
-    savedInstitutionIds: ['inst-unilag', 'inst-ui'],
-  },
-  { id: 'usr-demo-02', fullName: 'Prof. Kayode Adebowale', email: 'k.adebowale@ui.edu.ng', role: 'institution_admin', institutionId: 'inst-ui', savedInstitutionIds: [] },
-  { id: 'usr-demo-03', fullName: 'Dr. Folasade Ogunsola', email: 'vc@unilag.edu.ng', role: 'institution_admin', institutionId: 'inst-unilag', savedInstitutionIds: [] },
-  { id: 'usr-demo-04', fullName: 'Babatunde Alabi', email: 'babatunde.alabi@guardian.ng', role: 'editor', savedInstitutionIds: [] },
-  { id: 'usr-demo-05', fullName: 'Chidinma Eze', email: 'chidinma.eze@gmail.com', role: 'student', stateOfOrigin: 'Enugu', savedInstitutionIds: ['inst-unilag', 'inst-ui'] },
-  { id: 'usr-demo-06', fullName: 'Dr. Grace Okonkwo', email: 'g.okonkwo@futo.edu.ng', role: 'lecturer', institutionId: 'inst-futo', savedInstitutionIds: [] },
-  { id: 'usr-demo-07', fullName: 'Alhaji Musa Garba', email: 'musa.garba@yahoo.com', role: 'parent', stateOfOrigin: 'Kaduna', savedInstitutionIds: ['inst-abu'] },
-];
+const STAFF_ROLES: UserRole[] = ['super_admin', 'institution_admin', 'verification_admin', 'editor'];
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const parseHashRoute = () => {
-    const hash = window.location.hash.replace('#/', '').replace('#', '');
+    const hash = window.location.hash.replace(/^#\/?/, '').trim();
     if (!hash) return { tab: 'home' as NavigationTab, instId: null };
 
+    // Secret master admin route: strictly /#prince or #/prince
+    if (hash === 'prince' || hash.startsWith('prince?')) {
+      return { tab: 'admin' as NavigationTab, instId: null };
+    }
+
     if (hash.startsWith('school/')) {
-      const slugOrId = hash.replace('school/', '');
+      const slugOrId = decodeURIComponent(hash.replace('school/', ''));
       return { tab: 'schools' as NavigationTab, instId: slugOrId };
     }
 
+    if (hash === 'registrar') {
+      return { tab: 'registrar_portal' as NavigationTab, instId: null };
+    }
+
+    // Ignore '#/admin' so master admin dashboard is strictly hidden behind '/#prince'
     const validTabs: NavigationTab[] = [
-      'home', 'schools', 'news', 'admissions', 'scholarships',
-      'rankings', 'students', 'resources', 'community', 'admin',
+      'home', 'schools', 'career_guide', 'news', 'admissions', 'scholarships',
+      'rankings', 'students', 'resources', 'community', 'academy', 'rewards',
+      'registrar_portal', 'profile',
     ];
     if (validTabs.includes(hash as NavigationTab)) {
       return { tab: hash as NavigationTab, instId: null };
@@ -229,156 +264,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [filterState, setFilterState] = useState('all');
 
   const [toast, setToast] = useState<ToastNotification | null>(null);
-  const [isLoadingInstitutions, setIsLoadingInstitutions] = useState<boolean>(isSupabaseConfigured);
+  const [isLoadingInstitutions, setIsLoadingInstitutions] = useState<boolean>(true);
   const [isSavingInstitution, setIsSavingInstitution] = useState<boolean>(false);
   const [dbError, setDbError] = useState<string | null>(null);
 
-  const [institutions, setInstitutions] = useState<Institution[]>(() => {
-    if (isSupabaseConfigured) return [];
-    try {
-      const stored = localStorage.getItem(STORAGE_KEYS.INSTITUTIONS);
-      if (stored) {
-        const parsed = JSON.parse(stored) as Institution[];
-        const normalized = parsed.map((inst) => ({
-          ...inst,
-          publicationStatus: inst.publicationStatus || (inst.isArchived ? 'archived' : 'published'),
-          isArchived: Boolean(inst.isArchived),
-        }));
-        const existingIds = new Set(normalized.map((i) => i.id));
-        const missingFromSeed = INITIAL_INSTITUTIONS.filter((i) => !existingIds.has(i.id));
-        return missingFromSeed.length > 0 ? [...normalized, ...missingFromSeed] : normalized;
-      }
-    } catch {
-      // fallback
-    }
-    return INITIAL_INSTITUTIONS;
-  });
+  const [institutions, setInstitutions] = useState<Institution[]>(INITIAL_INSTITUTIONS);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [usersList, setUsersList] = useState<UserProfile[]>([]);
+  const [roleInvites, setRoleInvites] = useState<RoleInvite[]>([]);
 
-  const [news, setNews] = useState<NewsArticle[]>(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEYS.NEWS);
-      if (stored) return JSON.parse(stored);
-    } catch {
-      // fallback
-    }
-    return INITIAL_NEWS;
-  });
+  const [news, setNews] = useState<NewsArticle[]>(INITIAL_NEWS);
+  const [scholarships, setScholarships] = useState<Scholarship[]>(INITIAL_SCHOLARSHIPS);
+  const [communityTopics, setCommunityTopics] = useState<CommunityTopic[]>(INITIAL_COMMUNITY_TOPICS);
+  const [dataReports, setDataReports] = useState<DataReport[]>(INITIAL_REPORTS_DATA);
 
-  const [scholarships, setScholarships] = useState<Scholarship[]>(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEYS.SCHOLARSHIPS);
-      if (stored) return JSON.parse(stored);
-    } catch {
-      // fallback
-    }
-    return INITIAL_SCHOLARSHIPS;
-  });
-
-  const [usersList, setUsersList] = useState<UserProfile[]>(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEYS.USERS);
-      if (stored) return JSON.parse(stored);
-    } catch {
-      // fallback
-    }
-    return INITIAL_USERS_DATA;
-  });
-
-  const [watchlist, setWatchlist] = useState<string[]>(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEYS.WATCHLIST);
-      if (stored) return JSON.parse(stored);
-    } catch {
-      // fallback
-    }
-    return ['inst-unilag', 'inst-ui'];
-  });
-
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => {
-    if (isSupabaseConfigured) return [];
-    try {
-      const stored = localStorage.getItem(STORAGE_KEYS.AUDIT_LOGS);
-      if (stored) return JSON.parse(stored);
-    } catch {
-      // fallback
-    }
-    return [
-      {
-        id: 'log-1',
-        actorEmail: 'tolu.adeleke@edusphere.ng',
-        actorName: 'Toluwanimi Adeleke',
-        actorRole: 'super_admin',
-        action: 'VERIFY_INSTITUTION',
-        entityType: 'Institution',
-        entityId: 'inst-ui',
-        details: 'Verified & published University of Ibadan charter against NUC registry.',
-        timestamp: '2026-02-14 09:24:10',
-      },
-      {
-        id: 'log-2',
-        actorEmail: 'tolu.adeleke@edusphere.ng',
-        actorName: 'Toluwanimi Adeleke',
-        actorRole: 'super_admin',
-        action: 'PUBLISH_INSTITUTION',
-        entityType: 'Institution',
-        entityId: 'inst-unilag',
-        details: 'Published University of Lagos 2025/2026 registry profile and cut-off benchmarks.',
-        timestamp: '2026-02-12 14:11:05',
-      },
-    ];
-  });
-
-  const [communityTopics, setCommunityTopics] = useState<CommunityTopic[]>(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEYS.COMMUNITY);
-      if (stored) return JSON.parse(stored);
-    } catch {
-      // fallback
-    }
-    return INITIAL_COMMUNITY_TOPICS;
-  });
-
+  const [watchlist, setWatchlist] = useState<string[]>([]);
   const [watchlistDrawerOpen, setWatchlistDrawerOpen] = useState(false);
 
-  const [currentUser, setCurrentUser] = useState<UserProfile>(() => {
-    if (isSupabaseConfigured) return GUEST_USER;
-    try {
-      const storedAuth = localStorage.getItem(STORAGE_KEYS.AUTH_USER);
-      if (storedAuth) {
-        const parsed = JSON.parse(storedAuth);
-        if (parsed && parsed.user) return parsed.user;
-      }
-    } catch {
-      // fallback
-    }
-    return GUEST_USER;
-  });
-
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    if (isSupabaseConfigured) return false;
-    try {
-      const storedAuth = localStorage.getItem(STORAGE_KEYS.AUTH_USER);
-      if (storedAuth) {
-        const parsed = JSON.parse(storedAuth);
-        return Boolean(parsed?.isAuthenticated);
-      }
-    } catch {
-      // fallback
-    }
-    return false;
-  });
-
-  const [dataReports, setDataReports] = useState<DataReport[]>(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEYS.REPORTS);
-      if (stored) return JSON.parse(stored);
-    } catch {
-      // fallback
-    }
-    return INITIAL_REPORTS_DATA;
-  });
-
+  const [currentUser, setCurrentUser] = useState<UserProfile>(GUEST_USER);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [isAuthReady, setIsAuthReady] = useState<boolean>(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
+  const [eduWallet, setEduWallet] = useState<EduWallet | null>(null);
+  const [userCertificates, setUserCertificates] = useState<CourseCertificate[]>([]);
 
   // Publicly visible institutions ONLY (published & not archived)
   const publicInstitutions = useMemo(
@@ -389,67 +297,122 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [institutions]
   );
 
-  // Restore real Supabase Auth session if configured
+  // Subscribe to Firebase Auth State
   useEffect(() => {
-    const client = supabase;
-    if (!client) return;
-
-    const hydrateAuth = async () => {
-      try {
-        const { data } = await client.auth.getSession();
-        const sessionUser = data.session?.user;
-        if (sessionUser) {
-          const { data: profile } = await client
-            .from('profiles')
-            .select('*')
-            .eq('id', sessionUser.id)
-            .maybeSingle();
-
-          setCurrentUser({
-            id: sessionUser.id,
-            fullName: profile?.full_name || sessionUser.user_metadata?.full_name || sessionUser.email || 'Authenticated User',
-            email: profile?.email || sessionUser.email || '',
-            role: profile?.role || 'student',
-            stateOfOrigin: profile?.state_of_origin || undefined,
-            institutionId: profile?.institution_id || undefined,
-            savedInstitutionIds: [],
-          });
-          setIsAuthenticated(true);
-        }
-      } catch (err) {
-        console.warn('Supabase session hydration error:', err);
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      if (!fbUser) {
+        setCurrentUser(GUEST_USER);
+        setIsAuthenticated(false);
+        setWatchlist([]);
+        setUsersList([]);
+        setRoleInvites([]);
+        setAuditLogs([]);
+        setIsAuthReady(true);
+        return;
       }
-    };
 
-    hydrateAuth();
+      try {
+        const synced = await syncGoogleUserProfile(fbUser);
+        setCurrentUser(synced);
+        setIsAuthenticated(true);
+        setWatchlist(synced.savedInstitutionIds || []);
+      } catch (err) {
+        console.error('Auth profile sync error:', err);
+        setCurrentUser({
+          id: fbUser.uid,
+          fullName: fbUser.displayName || fbUser.email || 'Authenticated User',
+          email: fbUser.email || '',
+          role: 'student',
+          savedInstitutionIds: [],
+        });
+        setIsAuthenticated(true);
+      } finally {
+        setIsAuthReady(true);
+      }
+    });
+
+    return () => unsubscribe();
   }, []);
 
-  // Load real institutions & audit logs when Supabase is configured
+  // Subscribe to Phase 2 Edu Wallet & User Certificates when signed in
+  useEffect(() => {
+    if (!isAuthReady || !isAuthenticated || !currentUser.id || currentUser.id === 'guest-visitor') {
+      setEduWallet(null);
+      setUserCertificates([]);
+      return;
+    }
+
+    ensureEduWalletExists(currentUser.id).catch(() => {});
+    const unsubWallet = subscribeEduWallet(currentUser.id, (w) => setEduWallet(w));
+    const unsubCerts = subscribeUserCertificates(currentUser.id, (certs) => setUserCertificates(certs));
+    return () => {
+      unsubWallet();
+      unsubCerts();
+    };
+  }, [isAuthReady, isAuthenticated, currentUser.id]);
+
+  // Merge 705+ Nigerian baseline institutions with live Cloud Firestore records
   const refreshInstitutions = useCallback(async () => {
-    if (!isSupabaseConfigured) return;
+    if (!isAuthReady) return;
     setIsLoadingInstitutions(true);
     setDbError(null);
     try {
-      const includeAdminRecords =
-        currentUser.role === 'super_admin' || currentUser.role === 'institution_admin';
-      const rows = await fetchInstitutionsFromSupabase(includeAdminRecords);
-      setInstitutions(rows);
+      const isStaff = isAuthenticated && STAFF_ROLES.includes(currentUser.role);
 
-      if (currentUser.role === 'super_admin') {
-        const logs = await fetchAuditLogsFromSupabase();
-        setAuditLogs(logs);
+      const rows = isStaff
+        ? await fetchAllInstitutionsForAdminFromFirestore()
+        : await fetchPublishedInstitutionsFromFirestore();
+
+      const mergedById = new Map<string, Institution>();
+      const slugToId = new Map<string, string>();
+      for (const baseInst of INITIAL_INSTITUTIONS) {
+        mergedById.set(baseInst.id, baseInst);
+        slugToId.set(baseInst.slug, baseInst.id);
       }
-    } catch (err: any) {
-      setDbError(err?.message || 'Unable to load institution registry from Supabase PostgreSQL.');
+
+      for (const dbInst of rows) {
+        const existingBaselineId = slugToId.get(dbInst.slug);
+        if (existingBaselineId && existingBaselineId !== dbInst.id) {
+          mergedById.delete(existingBaselineId);
+        }
+        mergedById.set(dbInst.id, dbInst);
+        slugToId.set(dbInst.slug, dbInst.id);
+      }
+
+      const combined = Array.from(mergedById.values()).sort(
+        (a, b) => (a.nationalRanking || 999) - (b.nationalRanking || 999)
+      );
+      setInstitutions(combined);
+
+      if (
+        isAuthenticated &&
+        (currentUser.role === 'super_admin' ||
+          currentUser.role === 'verification_admin' ||
+          currentUser.role === 'institution_admin')
+      ) {
+        const logs = await fetchAuditLogsFromFirestore();
+        setAuditLogs(logs);
+      } else {
+        setAuditLogs([]);
+      }
+
+      if (isAuthenticated && currentUser.role === 'super_admin') {
+        const [uList, invList] = await Promise.all([
+          listUsersFromFirestore(),
+          listRoleInvitesFromFirestore(),
+        ]);
+        setUsersList(uList);
+        setRoleInvites(invList);
+      }
+    } catch (err) {
+      setDbError(extractReadableFirestoreError(err));
     } finally {
       setIsLoadingInstitutions(false);
     }
-  }, [currentUser.role]);
+  }, [isAuthReady, isAuthenticated, currentUser.role]);
 
   useEffect(() => {
-    if (isSupabaseConfigured) {
-      refreshInstitutions();
-    }
+    refreshInstitutions();
   }, [refreshInstitutions]);
 
   useEffect(() => {
@@ -463,101 +426,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
 
+  const showToast = (message: string, type: 'success' | 'info' | 'warning' = 'success') => {
+    const id = Math.random().toString(36).substring(2, 9);
+    setToast({ id, message, type });
+    setTimeout(() => {
+      setToast((curr) => (curr?.id === id ? null : curr));
+    }, 4500);
+  };
+
   const setCurrentTab = (tab: NavigationTab) => {
     setSelectedInstitutionIdState(null);
     setCurrentTabState(tab);
-    window.location.hash = `/${tab}`;
+    if (tab === 'admin') {
+      window.location.hash = '/prince';
+    } else if (tab === 'registrar_portal') {
+      window.location.hash = '/registrar';
+    } else {
+      window.location.hash = `/${tab}`;
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const setSelectedInstitutionId = (id: string | null) => {
     setSelectedInstitutionIdState(id);
     if (id) {
-      window.location.hash = `/school/${id}`;
+      window.location.hash = `/school/${encodeURIComponent(id)}`;
+    } else if (currentTab === 'admin') {
+      window.location.hash = '/prince';
+    } else if (currentTab === 'registrar_portal') {
+      window.location.hash = '/registrar';
     } else {
       window.location.hash = `/${currentTab}`;
     }
   };
 
-  const openInstitutionProfile = (id: string) => {
-    setSelectedInstitutionIdState(id);
-    window.location.hash = `/school/${id}`;
+  const openInstitutionProfile = (idOrSlug: string) => {
+    const matched = institutions.find((i) => i.id === idOrSlug || i.slug === idOrSlug);
+    const target = matched?.slug || idOrSlug;
+    setSelectedInstitutionIdState(target);
+    window.location.hash = `/school/${encodeURIComponent(target)}`;
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  // Persist local preview state ONLY when Supabase is not configured
-  useEffect(() => {
-    if (isSupabaseConfigured) return;
-    try {
-      localStorage.setItem(STORAGE_KEYS.INSTITUTIONS, JSON.stringify(institutions));
-    } catch (e) {
-      console.warn('Could not save institutions to localStorage', e);
-    }
-  }, [institutions]);
-
-  useEffect(() => {
-    if (isSupabaseConfigured) return;
-    try {
-      localStorage.setItem(STORAGE_KEYS.AUDIT_LOGS, JSON.stringify(auditLogs));
-    } catch (e) {
-      console.warn('Could not save audit logs', e);
-    }
-  }, [auditLogs]);
-
-  useEffect(() => {
-    if (isSupabaseConfigured) return;
-    try {
-      localStorage.setItem(
-        STORAGE_KEYS.AUTH_USER,
-        JSON.stringify({ user: currentUser, isAuthenticated })
-      );
-    } catch (e) {
-      console.warn('Could not save auth session to localStorage', e);
-    }
-  }, [currentUser, isAuthenticated]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.NEWS, JSON.stringify(news));
-    } catch { /* ignore */ }
-  }, [news]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.SCHOLARSHIPS, JSON.stringify(scholarships));
-    } catch { /* ignore */ }
-  }, [scholarships]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(usersList));
-    } catch { /* ignore */ }
-  }, [usersList]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.WATCHLIST, JSON.stringify(watchlist));
-    } catch { /* ignore */ }
-  }, [watchlist]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.REPORTS, JSON.stringify(dataReports));
-    } catch { /* ignore */ }
-  }, [dataReports]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.COMMUNITY, JSON.stringify(communityTopics));
-    } catch { /* ignore */ }
-  }, [communityTopics]);
-
-  const showToast = (message: string, type: 'success' | 'info' | 'warning' = 'success') => {
-    const id = Math.random().toString(36).substring(2, 9);
-    setToast({ id, message, type });
-    setTimeout(() => {
-      setToast((curr) => (curr?.id === id ? null : curr));
-    }, 4200);
   };
 
   const resetFilters = () => {
@@ -567,9 +475,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const toggleWatchlist = (institutionId: string) => {
+    if (!isAuthenticated) {
+      showToast('Please sign in with Google to save institutions to your Watchlist.', 'info');
+      setIsAuthModalOpen(true);
+      return;
+    }
     setWatchlist((prev) => {
       const exists = prev.includes(institutionId);
       const updated = exists ? prev.filter((id) => id !== institutionId) : [...prev, institutionId];
+      if (currentUser.id) {
+        updateUserWatchlistInFirestore(currentUser.id, updated).catch((err) => {
+          console.warn('Could not persist watchlist to Firestore:', err);
+        });
+      }
       showToast(
         exists ? 'Removed institution from your Watchlist.' : 'Added institution to your Watchlist.',
         'info'
@@ -578,97 +496,76 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  const isInWatchlist = (institutionId: string) => watchlist.includes(institutionId);
+  const isInWatchlist = (institutionId: string) => isAuthenticated && watchlist.includes(institutionId);
 
-  const appendLocalAudit = (action: string, entityType: string, entityId: string, details: string) => {
-    const log: AuditLog = {
-      id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      actorEmail: currentUser.email,
-      actorName: currentUser.fullName,
-      actorRole: currentUser.role,
-      action,
-      entityType,
-      entityId,
-      details,
-      timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
-    };
-    setAuditLogs((prev) => [log, ...prev]);
+  const fetchInstitutionBySlugOrId = useCallback(
+    async (slugOrId: string): Promise<Institution | null> => {
+      const isStaff = isAuthenticated && STAFF_ROLES.includes(currentUser.role);
+      const fromDb = await fetchInstitutionBySlugOrIdFromFirestore(slugOrId, isStaff);
+      if (fromDb) return fromDb;
+      return INITIAL_INSTITUTIONS.find((i) => i.id === slugOrId || i.slug === slugOrId) || null;
+    },
+    [isAuthenticated, currentUser.role]
+  );
+
+  const loadVerificationHistory = useCallback(async (institutionId: string): Promise<VerificationRecord[]> => {
+    return fetchVerificationHistoryForInstitution(institutionId);
+  }, []);
+
+  const seedBaselineRegistry = async (): Promise<ActionResult> => {
+    if (!isAuthenticated || currentUser.role !== 'super_admin') {
+      const msg = 'Permission denied: Only Super Administrators can seed baseline registry records.';
+      showToast(msg, 'warning');
+      return { ok: false, error: msg };
+    }
+    setIsSavingInstitution(true);
+    try {
+      const count = await seedBaselineInstitutionsToFirestore(INITIAL_INSTITUTIONS, currentUser);
+      await refreshInstitutions();
+      showToast(
+        count > 0
+          ? `Imported ${count} baseline Nigerian institutions to Firestore.`
+          : 'All baseline institutions are already present in Firestore.',
+        'success'
+      );
+      return { ok: true };
+    } catch (err) {
+      const msg = extractReadableFirestoreError(err);
+      showToast(msg, 'warning');
+      return { ok: false, error: msg };
+    } finally {
+      setIsSavingInstitution(false);
+    }
   };
+
+  // ------------------------------------------------------------
+  // INSTITUTION WORKFLOW MUTATIONS (FIRESTORE)
+  // ------------------------------------------------------------
 
   const addInstitution = async (
     instData: Omit<Institution, 'id' | 'slug' | 'lastUpdated' | 'publicationStatus'>
   ): Promise<ActionResult> => {
-    if (currentUser.role !== 'super_admin') {
-      const msg = 'Permission denied: Only Super Administrators can register new institutions.';
+    if (!isAuthenticated || !['super_admin', 'institution_admin'].includes(currentUser.role)) {
+      const msg = 'Permission denied: Requires Super Admin or Institution Admin authentication.';
       showToast(msg, 'warning');
       return { ok: false, error: msg };
     }
 
-    // Never automatically mark new institutions as verified or published
-    const initialVerification: VerificationStatus =
-      instData.verificationStatus === 'pending_verification' ? 'pending_verification' : 'draft';
-
-    if (isSupabaseConfigured) {
-      setIsSavingInstitution(true);
-      try {
-        const created = await createInstitutionInSupabase(
-          { ...instData, verificationStatus: initialVerification, publicationStatus: 'unpublished' },
-          currentUser
-        );
-        await insertAuditLogToSupabase({
-          actorId: currentUser.id,
-          actorEmail: currentUser.email,
-          actorName: currentUser.fullName,
-          actorRole: currentUser.role,
-          action: 'INSTITUTION_CREATED',
-          entityType: 'Institution',
-          entityId: created.id,
-          details: `Created institution "${created.name}" (${created.state}) as ${initialVerification} / unpublished.`,
-        });
-        await refreshInstitutions();
-        showToast(`Saved "${created.name}" to PostgreSQL as ${initialVerification.replace('_', ' ')} (Unpublished).`);
-        return { ok: true, id: created.id };
-      } catch (err: any) {
-        const errMsg = err?.message || 'Failed to save institution to Supabase PostgreSQL.';
-        showToast(errMsg, 'warning');
-        return { ok: false, error: errMsg };
-      } finally {
-        setIsSavingInstitution(false);
-      }
+    setIsSavingInstitution(true);
+    try {
+      const created = await createInstitutionInFirestore(instData, currentUser);
+      await refreshInstitutions();
+      showToast(
+        `Saved "${created.name}" to Firestore (${created.verificationStatus.replace('_', ' ')} / Unpublished).`
+      );
+      return { ok: true, id: created.id };
+    } catch (err) {
+      const msg = extractReadableFirestoreError(err);
+      showToast(msg, 'warning');
+      return { ok: false, error: msg };
+    } finally {
+      setIsSavingInstitution(false);
     }
-
-    // Local preview mode (Supabase not configured)
-    const nowDate = new Date().toISOString().split('T')[0];
-    const slugBase = instData.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-    const uniqueSlug = institutions.some((i) => i.slug === slugBase) ? `${slugBase}-${Date.now().toString().slice(-4)}` : slugBase;
-    const newInst: Institution = {
-      ...instData,
-      id: `inst-${Date.now()}`,
-      slug: uniqueSlug,
-      verificationStatus: initialVerification,
-      publicationStatus: 'unpublished',
-      isArchived: false,
-      createdAt: nowDate,
-      createdBy: currentUser.id,
-      createdByName: currentUser.fullName,
-      updatedBy: currentUser.id,
-      updatedByName: currentUser.fullName,
-      lastUpdated: nowDate,
-      isFeatured: false,
-    };
-
-    setInstitutions((prev) => [newInst, ...prev]);
-    appendLocalAudit(
-      'INSTITUTION_CREATED',
-      'Institution',
-      newInst.id,
-      `Created "${newInst.name}" (${newInst.state}) in ${initialVerification} / unpublished status.`
-    );
-    showToast(
-      `Local preview: "${newInst.name}" saved as ${initialVerification.replace('_', ' ')}. Configure Supabase (.env) for PostgreSQL persistence.`,
-      'info'
-    );
-    return { ok: true, id: newInst.id };
   };
 
   const updateInstitution = async (
@@ -676,79 +573,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updates: Partial<Institution>,
     changesSummary?: string
   ): Promise<ActionResult> => {
+    const target = institutions.find((i) => i.id === id);
     const canEdit =
-      currentUser.role === 'super_admin' ||
-      (currentUser.role === 'institution_admin' && currentUser.institutionId === id);
+      isAuthenticated &&
+      (currentUser.role === 'super_admin' ||
+        (currentUser.role === 'institution_admin' &&
+          (currentUser.institutionId === id || target?.createdBy === currentUser.id)));
 
     if (!canEdit) {
-      const msg = 'Permission denied: You are only authorized to edit your assigned institution.';
+      const msg = 'Permission denied: You are only authorized to edit your assigned or created institution.';
       showToast(msg, 'warning');
       return { ok: false, error: msg };
     }
 
     const safeUpdates: Partial<Institution> = { ...updates };
-    if (currentUser.role === 'institution_admin') {
-      delete safeUpdates.verificationStatus;
-      delete safeUpdates.publicationStatus;
-      delete safeUpdates.isArchived;
-    }
+    delete safeUpdates.verificationStatus;
+    delete safeUpdates.publicationStatus;
+    delete safeUpdates.isArchived;
+    delete safeUpdates.slug;
 
-    if (isSupabaseConfigured) {
-      setIsSavingInstitution(true);
-      try {
-        await updateInstitutionInSupabase(id, safeUpdates, currentUser);
-        await insertAuditLogToSupabase({
-          actorId: currentUser.id,
-          actorEmail: currentUser.email,
-          actorName: currentUser.fullName,
-          actorRole: currentUser.role,
-          action: 'INSTITUTION_UPDATED',
-          entityType: 'Institution',
-          entityId: id,
-          details: changesSummary || `Updated institution profile details for ID: ${id}`,
-        });
-        await refreshInstitutions();
-        showToast('Institution changes committed to PostgreSQL.');
-        return { ok: true, id };
-      } catch (err: any) {
-        const errMsg = err?.message || 'Failed updating institution in PostgreSQL.';
-        showToast(errMsg, 'warning');
-        return { ok: false, error: errMsg };
-      } finally {
-        setIsSavingInstitution(false);
+    setIsSavingInstitution(true);
+    try {
+      if (target && currentUser.role === 'super_admin') {
+        await ensureBaselineInstitutionInFirestore(target, currentUser);
       }
+      await updateInstitutionInFirestore(id, safeUpdates, currentUser, changesSummary);
+      await refreshInstitutions();
+      showToast('Institution changes committed to Firestore.');
+      return { ok: true, id };
+    } catch (err) {
+      const msg = extractReadableFirestoreError(err);
+      showToast(msg, 'warning');
+      return { ok: false, error: msg };
+    } finally {
+      setIsSavingInstitution(false);
     }
-
-    setInstitutions((prev) =>
-      prev.map((inst) => {
-        if (inst.id !== id) return inst;
-        const mergedAdmission = safeUpdates.admissionInfo
-          ? { ...inst.admissionInfo, ...safeUpdates.admissionInfo }
-          : inst.admissionInfo;
-        return {
-          ...inst,
-          ...safeUpdates,
-          admissionInfo: mergedAdmission,
-          updatedBy: currentUser.id,
-          updatedByName: currentUser.fullName,
-          lastUpdated: new Date().toISOString().split('T')[0],
-        };
-      })
-    );
-    appendLocalAudit(
-      'INSTITUTION_UPDATED',
-      'Institution',
-      id,
-      changesSummary || `Updated details for institution ID: ${id}`
-    );
-    showToast('Institution updated in local preview mode.');
-    return { ok: true, id };
   };
 
   const submitForVerification = async (id: string, sourceUsed?: string): Promise<ActionResult> => {
+    const target = institutions.find((i) => i.id === id);
     const canSubmit =
-      currentUser.role === 'super_admin' ||
-      (currentUser.role === 'institution_admin' && currentUser.institutionId === id);
+      isAuthenticated &&
+      (currentUser.role === 'super_admin' ||
+        (currentUser.role === 'institution_admin' &&
+          (currentUser.institutionId === id || target?.createdBy === currentUser.id)));
 
     if (!canSubmit) {
       const msg = 'Permission denied: Cannot submit this institution for verification.';
@@ -756,72 +624,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ok: false, error: msg };
     }
 
-    if (isSupabaseConfigured) {
-      setIsSavingInstitution(true);
-      try {
-        await verifyInstitutionInSupabase(
-          id,
-          'pending_verification',
-          sourceUsed || 'Submitted by administrator',
-          'Submitted for statutory verification review.',
-          currentUser
-        );
-        await insertAuditLogToSupabase({
-          actorId: currentUser.id,
-          actorEmail: currentUser.email,
-          actorName: currentUser.fullName,
-          actorRole: currentUser.role,
-          action: 'VERIFICATION_STATUS_CHANGED',
-          entityType: 'Institution',
-          entityId: id,
-          details: 'Submitted institution record for verification review (pending_verification).',
-        });
-        await refreshInstitutions();
-        showToast('Submitted institution for verification review.');
-        return { ok: true, id };
-      } catch (err: any) {
-        const msg = err?.message || 'Database rejected verification submission.';
-        showToast(msg, 'warning');
-        return { ok: false, error: msg };
-      } finally {
-        setIsSavingInstitution(false);
+    setIsSavingInstitution(true);
+    try {
+      if (target && currentUser.role === 'super_admin') {
+        await ensureBaselineInstitutionInFirestore(target, currentUser);
       }
+      await submitForVerificationInFirestore(id, sourceUsed, currentUser);
+      await refreshInstitutions();
+      showToast('Submitted institution to Verification Administrators (Pending Verification).');
+      return { ok: true, id };
+    } catch (err) {
+      const msg = extractReadableFirestoreError(err);
+      showToast(msg, 'warning');
+      return { ok: false, error: msg };
+    } finally {
+      setIsSavingInstitution(false);
     }
-
-    const nowIso = new Date().toISOString();
-    const record: VerificationRecord = {
-      id: `ver-${Date.now()}`,
-      institutionId: id,
-      status: 'pending_verification',
-      reviewerName: currentUser.fullName,
-      reviewerEmail: currentUser.email,
-      sourceUsed: sourceUsed || 'Institutional submission',
-      notes: 'Submitted for verification review.',
-      timestamp: nowIso.replace('T', ' ').substring(0, 19),
-    };
-
-    setInstitutions((prev) =>
-      prev.map((inst) =>
-        inst.id === id
-          ? {
-              ...inst,
-              verificationStatus: 'pending_verification',
-              updatedBy: currentUser.id,
-              updatedByName: currentUser.fullName,
-              verificationHistory: [record, ...(inst.verificationHistory || [])],
-              lastUpdated: nowIso.split('T')[0],
-            }
-          : inst
-      )
-    );
-    appendLocalAudit(
-      'VERIFICATION_STATUS_CHANGED',
-      'Institution',
-      id,
-      'Submitted record for verification review (pending_verification).'
-    );
-    showToast('Institution submitted for verification review.');
-    return { ok: true, id };
   };
 
   const verifyInstitution = async (
@@ -830,95 +648,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     sourceUsed?: string,
     notes?: string
   ): Promise<ActionResult> => {
-    if (currentUser.role !== 'super_admin') {
-      const msg = 'Permission denied: Verification approval requires Super Administrator clearance.';
+    if (!isAuthenticated || !['super_admin', 'verification_admin'].includes(currentUser.role)) {
+      const msg = 'Permission denied: Approval/Rejection requires Verification Admin or Super Admin clearance.';
       showToast(msg, 'warning');
       return { ok: false, error: msg };
     }
 
     const effectiveSource = sourceUsed?.trim() || 'Federal Ministry / NUC / NBTE / NCCE Official Registry';
+    const target = institutions.find((i) => i.id === id);
 
-    if (isSupabaseConfigured) {
-      setIsSavingInstitution(true);
-      try {
-        await verifyInstitutionInSupabase(id, newStatus, effectiveSource, notes || '', currentUser);
-        await insertAuditLogToSupabase({
-          actorId: currentUser.id,
-          actorEmail: currentUser.email,
-          actorName: currentUser.fullName,
-          actorRole: currentUser.role,
-          action: 'VERIFICATION_STATUS_CHANGED',
-          entityType: 'Institution',
-          entityId: id,
-          details: `Verification changed to "${newStatus}" using source "${effectiveSource}". ${notes || ''}`,
-        });
-        await refreshInstitutions();
-        showToast(`Verification status updated to: ${newStatus.replace('_', ' ')}`);
-        return { ok: true, id };
-      } catch (err: any) {
-        const msg = err?.message || 'Database rejected verification update.';
-        showToast(msg, 'warning');
-        return { ok: false, error: msg };
-      } finally {
-        setIsSavingInstitution(false);
+    setIsSavingInstitution(true);
+    try {
+      if (target && currentUser.role === 'super_admin') {
+        await ensureBaselineInstitutionInFirestore(target, currentUser);
       }
+      await verifyInstitutionInFirestore(id, newStatus, effectiveSource, notes, currentUser);
+      await refreshInstitutions();
+      showToast(`Verification decision committed: ${newStatus.replace('_', ' ')}`);
+      return { ok: true, id };
+    } catch (err) {
+      const msg = extractReadableFirestoreError(err);
+      showToast(msg, 'warning');
+      return { ok: false, error: msg };
+    } finally {
+      setIsSavingInstitution(false);
     }
-
-    const nowIso = new Date().toISOString();
-    const record: VerificationRecord = {
-      id: `ver-${Date.now()}`,
-      institutionId: id,
-      status: newStatus,
-      reviewerName: currentUser.fullName,
-      reviewerEmail: currentUser.email,
-      sourceUsed: effectiveSource,
-      notes: notes || undefined,
-      timestamp: nowIso.replace('T', ' ').substring(0, 19),
-    };
-
-    setInstitutions((prev) =>
-      prev.map((inst) => {
-        if (inst.id !== id) return inst;
-        // If rejected or drafted while published, unpublish automatically to preserve integrity
-        const nextPub =
-          (newStatus === 'rejected' || newStatus === 'draft') && inst.publicationStatus === 'published'
-            ? 'unpublished'
-            : inst.publicationStatus;
-
-        return {
-          ...inst,
-          verificationStatus: newStatus,
-          publicationStatus: nextPub,
-          verifiedAt: newStatus === 'verified' ? nowIso : inst.verifiedAt,
-          verifiedBy: newStatus === 'verified' ? currentUser.id : inst.verifiedBy,
-          verifiedByName: newStatus === 'verified' ? currentUser.fullName : inst.verifiedByName,
-          verificationNotes: notes || inst.verificationNotes,
-          sourceReference: {
-            name: effectiveSource,
-            url: inst.sourceReference?.url,
-            verificationDate: nowIso.split('T')[0],
-          },
-          verificationHistory: [record, ...(inst.verificationHistory || [])],
-          updatedBy: currentUser.id,
-          updatedByName: currentUser.fullName,
-          lastUpdated: nowIso.split('T')[0],
-        };
-      })
-    );
-
-    appendLocalAudit(
-      'VERIFICATION_STATUS_CHANGED',
-      'Institution',
-      id,
-      `Verification status set to "${newStatus}" (Source: ${effectiveSource})`
-    );
-    showToast(`Verification status updated to: ${newStatus.replace('_', ' ')}`);
-    return { ok: true, id };
   };
 
   const publishInstitution = async (id: string): Promise<ActionResult> => {
-    if (currentUser.role !== 'super_admin') {
-      const msg = 'Permission denied: Only Super Administrators can publish institutions publicly.';
+    if (!isAuthenticated || currentUser.role !== 'super_admin') {
+      const msg = 'Permission denied: Publication is restricted strictly to Super Administrators.';
       showToast(msg, 'warning');
       return { ok: false, error: msg };
     }
@@ -931,7 +690,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ok: false, error: msg };
     }
     if (target.verificationStatus !== 'verified') {
-      const msg = 'Cannot publish an unverified institution. Verify the record first.';
+      const msg = 'Cannot publish an unverified institution. Verify and approve the record first.';
       showToast(msg, 'warning');
       return { ok: false, error: msg };
     }
@@ -943,235 +702,95 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const completeness = getInstitutionCompleteness(target);
 
-    if (isSupabaseConfigured) {
-      setIsSavingInstitution(true);
-      try {
-        await setPublicationStatusInSupabase(id, 'published', currentUser);
-        await insertAuditLogToSupabase({
-          actorId: currentUser.id,
-          actorEmail: currentUser.email,
-          actorName: currentUser.fullName,
-          actorRole: currentUser.role,
-          action: 'INSTITUTION_PUBLISHED',
-          entityType: 'Institution',
-          entityId: id,
-          details: `Published "${target.name}" to public Explore Schools directory (Completeness: ${completeness.score}/${completeness.total}).`,
-        });
-        await refreshInstitutions();
-        showToast(`Published "${target.name}" to public Explore Schools directory.`);
-        return { ok: true, id };
-      } catch (err: any) {
-        const msg = err?.message || 'Database rejected publish operation.';
-        showToast(msg, 'warning');
-        return { ok: false, error: msg };
-      } finally {
-        setIsSavingInstitution(false);
-      }
+    setIsSavingInstitution(true);
+    try {
+      await ensureBaselineInstitutionInFirestore(target, currentUser);
+      await publishInstitutionInFirestore(id, target.name, currentUser);
+      await refreshInstitutions();
+      showToast(`Published "${target.name}" (${completeness.score}/${completeness.total} checks) to public directory.`);
+      return { ok: true, id };
+    } catch (err) {
+      const msg = extractReadableFirestoreError(err);
+      showToast(msg, 'warning');
+      return { ok: false, error: msg };
+    } finally {
+      setIsSavingInstitution(false);
     }
-
-    const nowIso = new Date().toISOString();
-    setInstitutions((prev) =>
-      prev.map((inst) =>
-        inst.id === id
-          ? {
-              ...inst,
-              publicationStatus: 'published',
-              isArchived: false,
-              publishedAt: nowIso,
-              publishedBy: currentUser.id,
-              publishedByName: currentUser.fullName,
-              updatedBy: currentUser.id,
-              updatedByName: currentUser.fullName,
-              lastUpdated: nowIso.split('T')[0],
-            }
-          : inst
-      )
-    );
-    appendLocalAudit(
-      'INSTITUTION_PUBLISHED',
-      'Institution',
-      id,
-      `Published "${target.name}" to public Explore Schools registry.`
-    );
-    showToast(`Published "${target.name}" to public Explore Schools registry.`);
-    return { ok: true, id };
   };
 
   const unpublishInstitution = async (id: string): Promise<ActionResult> => {
-    if (currentUser.role !== 'super_admin') {
+    if (!isAuthenticated || currentUser.role !== 'super_admin') {
       const msg = 'Permission denied: Only Super Administrators can unpublish institutions.';
       showToast(msg, 'warning');
       return { ok: false, error: msg };
     }
     const target = institutions.find((i) => i.id === id);
 
-    if (isSupabaseConfigured) {
-      setIsSavingInstitution(true);
-      try {
-        await setPublicationStatusInSupabase(id, 'unpublished', currentUser);
-        await insertAuditLogToSupabase({
-          actorId: currentUser.id,
-          actorEmail: currentUser.email,
-          actorName: currentUser.fullName,
-          actorRole: currentUser.role,
-          action: 'INSTITUTION_UNPUBLISHED',
-          entityType: 'Institution',
-          entityId: id,
-          details: `Unpublished "${target?.name || id}" from public Explore Schools visibility.`,
-        });
-        await refreshInstitutions();
-        showToast(`Unpublished "${target?.name || id}".`, 'info');
-        return { ok: true, id };
-      } catch (err: any) {
-        const msg = err?.message || 'Failed to unpublish institution.';
-        showToast(msg, 'warning');
-        return { ok: false, error: msg };
-      } finally {
-        setIsSavingInstitution(false);
+    setIsSavingInstitution(true);
+    try {
+      if (target) {
+        await ensureBaselineInstitutionInFirestore(target, currentUser);
       }
+      await unpublishInstitutionInFirestore(id, target?.name || id, currentUser);
+      await refreshInstitutions();
+      showToast(`Unpublished "${target?.name || id}" from public visibility.`, 'info');
+      return { ok: true, id };
+    } catch (err) {
+      const msg = extractReadableFirestoreError(err);
+      showToast(msg, 'warning');
+      return { ok: false, error: msg };
+    } finally {
+      setIsSavingInstitution(false);
     }
-
-    setInstitutions((prev) =>
-      prev.map((inst) =>
-        inst.id === id
-          ? {
-              ...inst,
-              publicationStatus: 'unpublished',
-              updatedBy: currentUser.id,
-              updatedByName: currentUser.fullName,
-              lastUpdated: new Date().toISOString().split('T')[0],
-            }
-          : inst
-      )
-    );
-    appendLocalAudit(
-      'INSTITUTION_UNPUBLISHED',
-      'Institution',
-      id,
-      `Unpublished "${target?.name || id}" from public view.`
-    );
-    showToast(`Unpublished "${target?.name || id}" from public directory.`, 'info');
-    return { ok: true, id };
   };
 
   const archiveInstitution = async (id: string): Promise<ActionResult> => {
-    if (currentUser.role !== 'super_admin') {
+    if (!isAuthenticated || currentUser.role !== 'super_admin') {
       const msg = 'Permission denied: Only Super Administrators can archive institutions.';
       showToast(msg, 'warning');
       return { ok: false, error: msg };
     }
     const target = institutions.find((i) => i.id === id);
 
-    if (isSupabaseConfigured) {
-      setIsSavingInstitution(true);
-      try {
-        await setPublicationStatusInSupabase(id, 'archived', currentUser);
-        await insertAuditLogToSupabase({
-          actorId: currentUser.id,
-          actorEmail: currentUser.email,
-          actorName: currentUser.fullName,
-          actorRole: currentUser.role,
-          action: 'INSTITUTION_ARCHIVED',
-          entityType: 'Institution',
-          entityId: id,
-          details: `Archived institution "${target?.name || id}" (retained in governance archive).`,
-        });
-        await refreshInstitutions();
-        showToast(`Archived "${target?.name || id}".`, 'warning');
-        return { ok: true, id };
-      } catch (err: any) {
-        const msg = err?.message || 'Failed to archive institution.';
-        showToast(msg, 'warning');
-        return { ok: false, error: msg };
-      } finally {
-        setIsSavingInstitution(false);
+    setIsSavingInstitution(true);
+    try {
+      if (target) {
+        await ensureBaselineInstitutionInFirestore(target, currentUser);
       }
+      await archiveInstitutionInFirestore(id, target?.name || id, currentUser);
+      await refreshInstitutions();
+      showToast(`Archived "${target?.name || id}".`, 'warning');
+      return { ok: true, id };
+    } catch (err) {
+      const msg = extractReadableFirestoreError(err);
+      showToast(msg, 'warning');
+      return { ok: false, error: msg };
+    } finally {
+      setIsSavingInstitution(false);
     }
-
-    const nowIso = new Date().toISOString();
-    setInstitutions((prev) =>
-      prev.map((inst) =>
-        inst.id === id
-          ? {
-              ...inst,
-              publicationStatus: 'archived',
-              isArchived: true,
-              archivedAt: nowIso,
-              archivedBy: currentUser.id,
-              updatedBy: currentUser.id,
-              updatedByName: currentUser.fullName,
-              lastUpdated: nowIso.split('T')[0],
-            }
-          : inst
-      )
-    );
-    appendLocalAudit(
-      'INSTITUTION_ARCHIVED',
-      'Institution',
-      id,
-      `Archived "${target?.name || id}" (hidden from public view).`
-    );
-    showToast(`Archived "${target?.name || id}" (preserved in audit history).`, 'warning');
-    return { ok: true, id };
   };
 
   const restoreInstitution = async (id: string): Promise<ActionResult> => {
-    if (currentUser.role !== 'super_admin') {
+    if (!isAuthenticated || currentUser.role !== 'super_admin') {
       const msg = 'Permission denied: Only Super Administrators can restore archived institutions.';
       showToast(msg, 'warning');
       return { ok: false, error: msg };
     }
     const target = institutions.find((i) => i.id === id);
 
-    if (isSupabaseConfigured) {
-      setIsSavingInstitution(true);
-      try {
-        await setPublicationStatusInSupabase(id, 'unpublished', currentUser);
-        await insertAuditLogToSupabase({
-          actorId: currentUser.id,
-          actorEmail: currentUser.email,
-          actorName: currentUser.fullName,
-          actorRole: currentUser.role,
-          action: 'INSTITUTION_RESTORED',
-          entityType: 'Institution',
-          entityId: id,
-          details: `Restored "${target?.name || id}" from archive into unpublished status.`,
-        });
-        await refreshInstitutions();
-        showToast(`Restored "${target?.name || id}" as unpublished.`);
-        return { ok: true, id };
-      } catch (err: any) {
-        const msg = err?.message || 'Failed to restore institution.';
-        showToast(msg, 'warning');
-        return { ok: false, error: msg };
-      } finally {
-        setIsSavingInstitution(false);
-      }
+    setIsSavingInstitution(true);
+    try {
+      await restoreInstitutionInFirestore(id, target?.name || id, currentUser);
+      await refreshInstitutions();
+      showToast(`Restored "${target?.name || id}" as unpublished.`);
+      return { ok: true, id };
+    } catch (err) {
+      const msg = extractReadableFirestoreError(err);
+      showToast(msg, 'warning');
+      return { ok: false, error: msg };
+    } finally {
+      setIsSavingInstitution(false);
     }
-
-    setInstitutions((prev) =>
-      prev.map((inst) =>
-        inst.id === id
-          ? {
-              ...inst,
-              publicationStatus: 'unpublished',
-              isArchived: false,
-              archivedAt: undefined,
-              updatedBy: currentUser.id,
-              updatedByName: currentUser.fullName,
-              lastUpdated: new Date().toISOString().split('T')[0],
-            }
-          : inst
-      )
-    );
-    appendLocalAudit(
-      'INSTITUTION_RESTORED',
-      'Institution',
-      id,
-      `Restored "${target?.name || id}" from archive.`
-    );
-    showToast(`Restored "${target?.name || id}" (currently unpublished).`);
-    return { ok: true, id };
   };
 
   const addCourseToInstitution = async (
@@ -1180,9 +799,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     departmentName: string,
     courseData: Omit<Course, 'id' | 'institutionId'>
   ): Promise<ActionResult> => {
+    const target = institutions.find((i) => i.id === institutionId);
+    if (!target) return { ok: false, error: 'Institution not found.' };
+
     const canEdit =
-      currentUser.role === 'super_admin' ||
-      (currentUser.role === 'institution_admin' && currentUser.institutionId === institutionId);
+      isAuthenticated &&
+      (currentUser.role === 'super_admin' ||
+        (currentUser.role === 'institution_admin' &&
+          (currentUser.institutionId === institutionId || target.createdBy === currentUser.id)));
 
     if (!canEdit) {
       const msg = 'Permission denied: Cannot modify academic programs for this institution.';
@@ -1190,102 +814,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ok: false, error: msg };
     }
 
-    if (isSupabaseConfigured) {
-      setIsSavingInstitution(true);
-      try {
-        await addCourseInSupabase(institutionId, facultyName, departmentName, courseData);
-        await insertAuditLogToSupabase({
-          actorId: currentUser.id,
-          actorEmail: currentUser.email,
-          actorName: currentUser.fullName,
-          actorRole: currentUser.role,
-          action: 'ADD_COURSE_PROGRAMME',
-          entityType: 'Course',
-          entityId: institutionId,
-          details: `Added ${courseData.degreeType} ${courseData.name} under ${facultyName} -> ${departmentName}`,
-        });
-        await refreshInstitutions();
-        showToast(`Added programme "${courseData.name}" (${courseData.degreeType}) to PostgreSQL.`);
-        return { ok: true };
-      } catch (err: any) {
-        const msg = err?.message || 'Failed adding course in PostgreSQL.';
-        showToast(msg, 'warning');
-        return { ok: false, error: msg };
-      } finally {
-        setIsSavingInstitution(false);
+    setIsSavingInstitution(true);
+    try {
+      if (currentUser.role === 'super_admin') {
+        await ensureBaselineInstitutionInFirestore(target, currentUser);
       }
+      await addCourseToInstitutionInFirestore(target, facultyName, departmentName, courseData, currentUser);
+      await refreshInstitutions();
+      showToast(`Added programme "${courseData.name}" (${courseData.degreeType}) to Firestore.`);
+      return { ok: true };
+    } catch (err) {
+      const msg = extractReadableFirestoreError(err);
+      showToast(msg, 'warning');
+      return { ok: false, error: msg };
+    } finally {
+      setIsSavingInstitution(false);
     }
-
-    const newCourse: Course = {
-      ...courseData,
-      id: `crs-${Date.now()}`,
-      institutionId,
-    };
-
-    setInstitutions((prev) =>
-      prev.map((inst) => {
-        if (inst.id !== institutionId) return inst;
-        const existingFaculties = inst.faculties ? [...inst.faculties] : [];
-        const facIndex = existingFaculties.findIndex(
-          (f) => f.name.toLowerCase() === facultyName.trim().toLowerCase()
-        );
-
-        if (facIndex === -1) {
-          existingFaculties.push({
-            id: `fac-${Date.now()}`,
-            name: facultyName.trim(),
-            departments: [
-              {
-                id: `dept-${Date.now()}`,
-                name: departmentName.trim(),
-                courses: [newCourse],
-              },
-            ],
-          });
-        } else {
-          const targetFac = { ...existingFaculties[facIndex] };
-          const depts = [...targetFac.departments];
-          const deptIndex = depts.findIndex(
-            (d) => d.name.toLowerCase() === departmentName.trim().toLowerCase()
-          );
-          if (deptIndex === -1) {
-            depts.push({
-              id: `dept-${Date.now()}`,
-              name: departmentName.trim(),
-              courses: [newCourse],
-            });
-          } else {
-            depts[deptIndex] = {
-              ...depts[deptIndex],
-              courses: [...depts[deptIndex].courses, newCourse],
-            };
-          }
-          targetFac.departments = depts;
-          existingFaculties[facIndex] = targetFac;
-        }
-
-        return {
-          ...inst,
-          faculties: existingFaculties,
-          updatedBy: currentUser.id,
-          updatedByName: currentUser.fullName,
-          lastUpdated: new Date().toISOString().split('T')[0],
-        };
-      })
-    );
-
-    appendLocalAudit(
-      'ADD_COURSE_PROGRAMME',
-      'Course',
-      newCourse.id,
-      `Added ${newCourse.degreeType} ${newCourse.name} under ${facultyName} -> ${departmentName}`
-    );
-    showToast(`Added programme "${newCourse.name}" (${newCourse.degreeType}).`);
-    return { ok: true, id: newCourse.id };
   };
 
   const addNewsArticle = (newsItem: Omit<NewsArticle, 'id' | 'slug' | 'publishedAt'>) => {
-    if (!['super_admin', 'institution_admin', 'editor'].includes(currentUser.role)) {
+    if (!isAuthenticated || !['super_admin', 'institution_admin', 'editor'].includes(currentUser.role)) {
       showToast('Permission denied: Editorial or Administrative clearance required.', 'warning');
       return;
     }
@@ -1298,64 +846,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       publishedAt: new Date().toISOString(),
     };
     setNews((prev) => [newArticle, ...prev]);
-    appendLocalAudit('PUBLISH_NEWS', 'NewsArticle', newArticle.id, `Published news article: ${newArticle.title}`);
-    showToast('News article published successfully.');
+    showToast('News article added for current session.');
   };
 
   const deleteNewsArticle = (id: string) => {
-    if (!['super_admin', 'editor'].includes(currentUser.role)) {
+    if (!isAuthenticated || !['super_admin', 'editor'].includes(currentUser.role)) {
       showToast('Permission denied: Only Super Admins or Editors can retract bulletins.', 'warning');
       return;
     }
     setNews((prev) => prev.filter((n) => n.id !== id));
-    appendLocalAudit('DELETE_NEWS', 'NewsArticle', id, `Retracted bulletin ID: ${id}`);
     showToast('News bulletin removed.', 'warning');
   };
 
   const addScholarship = (schItem: Omit<Scholarship, 'id'>) => {
-    if (!['super_admin', 'editor'].includes(currentUser.role)) {
+    if (!isAuthenticated || !['super_admin', 'editor'].includes(currentUser.role)) {
       showToast('Permission denied: Only Super Admins or Editors can publish scholarships.', 'warning');
       return;
     }
 
     const newSch: Scholarship = { ...schItem, id: `sch-${Date.now()}` };
     setScholarships((prev) => [newSch, ...prev]);
-    appendLocalAudit('PUBLISH_SCHOLARSHIP', 'Scholarship', newSch.id, `Published scholarship opportunity: ${newSch.title}`);
-    showToast('New scholarship opportunity published.');
+    showToast('New scholarship opportunity added.');
   };
 
   const deleteScholarship = (id: string) => {
-    if (currentUser.role !== 'super_admin') {
+    if (!isAuthenticated || currentUser.role !== 'super_admin') {
       showToast('Permission denied: Only Super Administrators can remove scholarships.', 'warning');
       return;
     }
     setScholarships((prev) => prev.filter((s) => s.id !== id));
-    appendLocalAudit('DELETE_SCHOLARSHIP', 'Scholarship', id, `Removed scholarship ID: ${id}`);
     showToast('Scholarship listing removed.', 'warning');
   };
 
-  const addReview = (institutionId: string, reviewData: Omit<Review, 'id' | 'date'>) => {
-    const newReview: Review = {
-      ...reviewData,
-      id: `rev-${Date.now()}`,
-      date: new Date().toISOString().split('T')[0],
-    };
+  const addReview = async (institutionId: string, reviewData: Omit<Review, 'id' | 'date'>) => {
+    if (!isAuthenticated) {
+      showToast('Please sign in with Google to submit a verified review.', 'warning');
+      setIsAuthModalOpen(true);
+      return;
+    }
+    const target = institutions.find((i) => i.id === institutionId);
+    if (!target) return;
 
-    setInstitutions((prev) =>
-      prev.map((inst) => {
-        if (inst.id === institutionId) {
-          return {
-            ...inst,
-            reviews: [newReview, ...(inst.reviews || [])],
-            lastUpdated: new Date().toISOString().split('T')[0],
-          };
-        }
-        return inst;
-      })
-    );
-
-    appendLocalAudit('SUBMIT_REVIEW', 'Institution', institutionId, `Submitted rating (${newReview.rating}/5) for ${institutionId}`);
-    showToast('Your verified institutional feedback has been published.');
+    try {
+      await addReviewToInstitutionInFirestore(target, reviewData, currentUser);
+      await refreshInstitutions();
+      showToast('Your verified institutional feedback has been saved to Firestore.');
+    } catch (err) {
+      showToast(extractReadableFirestoreError(err), 'warning');
+    }
   };
 
   const addCommunityTopic = (topicData: Omit<CommunityTopic, 'id' | 'repliesCount' | 'viewsCount' | 'lastActivity'>) => {
@@ -1367,36 +905,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       lastActivity: 'Just now',
     };
     setCommunityTopics((prev) => [newTopic, ...prev]);
-    showToast('Community topic posted and saved.');
+    showToast('Community topic posted.');
   };
 
-  const updateUserRole = (userId: string, newRole: UserRole) => {
-    if (currentUser.role !== 'super_admin') {
-      showToast('Permission denied: Only Super Administrators can modify user RBAC roles.', 'warning');
-      return;
+  const updateUserRole = async (
+    userId: string,
+    newRole: UserRole,
+    institutionId?: string
+  ): Promise<ActionResult> => {
+    if (!isAuthenticated || currentUser.role !== 'super_admin') {
+      const msg = 'Permission denied: Only Super Administrators can modify user RBAC roles.';
+      showToast(msg, 'warning');
+      return { ok: false, error: msg };
     }
 
-    setUsersList((prev) => prev.map((u) => (u.id === userId ? { ...u, role: newRole } : u)));
-    if (currentUser.id === userId) {
-      setCurrentUser((prev) => ({ ...prev, role: newRole }));
+    setIsSavingInstitution(true);
+    try {
+      await updateUserRoleInFirestore(userId, newRole, currentUser, institutionId);
+      await refreshInstitutions();
+      showToast(`Updated user role in Firestore to ${newRole.replace('_', ' ').toUpperCase()}.`);
+      return { ok: true };
+    } catch (err) {
+      const msg = extractReadableFirestoreError(err);
+      showToast(msg, 'warning');
+      return { ok: false, error: msg };
+    } finally {
+      setIsSavingInstitution(false);
     }
-    appendLocalAudit('UPDATE_USER_ROLE', 'UserProfile', userId, `Assigned role "${newRole}" to user account: ${userId}`);
-    showToast(`Role updated to ${newRole.replace('_', ' ').toUpperCase()}`);
   };
 
-  const switchRole = (role: UserRole) => {
-    if (isSupabaseConfigured) {
-      showToast('Persona switching is disabled when connected to live Supabase Auth.', 'warning');
-      return;
+  const createRoleInvite = async (
+    email: string,
+    role: UserRole,
+    institutionId?: string
+  ): Promise<ActionResult> => {
+    if (!isAuthenticated || currentUser.role !== 'super_admin') {
+      const msg = 'Permission denied: Only Super Administrators can provision role invitations.';
+      showToast(msg, 'warning');
+      return { ok: false, error: msg };
     }
-    const matchedPersona = usersList.find((u) => u.role === role);
-    if (matchedPersona) {
-      setCurrentUser(matchedPersona);
-    } else {
-      setCurrentUser((prev) => ({ ...prev, role }));
+
+    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      return { ok: false, error: 'Enter a valid Google account email address.' };
     }
-    setIsAuthenticated(true);
-    showToast(`Switched demonstration persona to: ${role.replace('_', ' ').toUpperCase()}`, 'info');
+
+    setIsSavingInstitution(true);
+    try {
+      await createRoleInviteInFirestore(email, role, institutionId, currentUser);
+      await refreshInstitutions();
+      showToast(`Provisioned ${role.replace('_', ' ')} invite for ${email.trim().toLowerCase()}.`);
+      return { ok: true };
+    } catch (err) {
+      const msg = extractReadableFirestoreError(err);
+      showToast(msg, 'warning');
+      return { ok: false, error: msg };
+    } finally {
+      setIsSavingInstitution(false);
+    }
   };
 
   const submitDataReport = (repData: Omit<DataReport, 'id' | 'timestamp' | 'status'>) => {
@@ -1407,82 +972,85 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       status: 'pending',
     };
     setDataReports((prev) => [newReport, ...prev]);
-    appendLocalAudit('SUBMIT_DATA_REPORT', 'DataReport', newReport.id, `Reported issue with ${newReport.institutionName}: ${newReport.category}`);
-    showToast('Inaccuracy report logged. Our editorial board will verify against official sources.', 'info');
+    showToast('Inaccuracy report logged for editorial review.', 'info');
   };
 
   const resolveDataReport = (reportId: string, status: DataReport['status'], notes?: string) => {
-    if (!['super_admin', 'editor'].includes(currentUser.role)) {
+    if (!isAuthenticated || !['super_admin', 'editor'].includes(currentUser.role)) {
       showToast('Permission denied: Administrative review required to resolve reports.', 'warning');
       return;
     }
 
     setDataReports((prev) => prev.map((r) => (r.id === reportId ? { ...r, status, adminNotes: notes } : r)));
-    appendLocalAudit('RESOLVE_DATA_REPORT', 'DataReport', reportId, `Updated report status to "${status}"`);
     showToast(`Report status updated to: ${status.toUpperCase()}`);
   };
 
-  const loginUser = async (email: string, passwordOrPin: string): Promise<boolean> => {
-    const client = supabase;
-    if (client) {
-      try {
-        const { data, error } = await client.auth.signInWithPassword({
-          email: email.trim(),
-          password: passwordOrPin,
-        });
-        if (error) {
-          showToast(`Supabase Auth error: ${error.message}`, 'warning');
-          return false;
-        }
-        if (data.user) {
-          const { data: profile } = await client
-            .from('profiles')
-            .select('*')
-            .eq('id', data.user.id)
-            .maybeSingle();
+  const saveUserProfile: AppContextType['saveUserProfile'] = async (updates) => {
+    if (!isAuthenticated || !currentUser.id) {
+      const msg = 'Please sign in with Google first to save your academic profile.';
+      showToast(msg, 'warning');
+      return { ok: false, error: msg };
+    }
+    try {
+      await saveUserProfileAndPublicProjection(currentUser.id, {
+        ...updates,
+        email: currentUser.email,
+      });
+      setCurrentUser((prev) => ({
+        ...prev,
+        fullName: updates.fullName.trim() || prev.fullName,
+        academicStatus: updates.academicStatus,
+        schoolName: updates.schoolName.trim(),
+        courseOfStudy: updates.courseOfStudy,
+        studyLevelOrGradYear: updates.studyLevelOrGradYear,
+        stateOfOrigin: updates.stateOfOrigin,
+        bio: updates.bio,
+        phone: updates.phone,
+        publicFields: updates.publicFields,
+      }));
+      showToast('Profile saved. Your school affiliation is now live publicly.');
+      return { ok: true };
+    } catch (err) {
+      const msg = extractReadableFirestoreError(err);
+      showToast(msg, 'warning');
+      return { ok: false, error: msg };
+    }
+  };
 
-          setCurrentUser({
-            id: data.user.id,
-            fullName: profile?.full_name || data.user.user_metadata?.full_name || email.split('@')[0],
-            email: profile?.email || data.user.email || email,
-            role: profile?.role || 'student',
-            institutionId: profile?.institution_id || undefined,
-            savedInstitutionIds: [],
-          });
-          setIsAuthenticated(true);
-          showToast(`Authenticated with Supabase as ${email}`);
-          return true;
-        }
-      } catch (e: any) {
-        showToast(e?.message || 'Authentication failed.', 'warning');
-        return false;
+  const signInWithGoogle = async (): Promise<boolean> => {
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      if (result.user) {
+        const profile = await syncGoogleUserProfile(result.user);
+        setCurrentUser(profile);
+        setIsAuthenticated(true);
+        setWatchlist(profile.savedInstitutionIds || []);
+        showToast(
+          `Signed in as ${profile.fullName}.`
+        );
+        return true;
       }
+      return false;
+    } catch (err: any) {
+      const msg = err?.message || 'Google sign-in popup was cancelled or blocked.';
+      showToast(msg, 'warning');
+      return false;
     }
-
-    const found = usersList.find((u) => u.email.toLowerCase() === email.toLowerCase().trim());
-    if (found && passwordOrPin.trim().length >= 4) {
-      setCurrentUser(found);
-      setIsAuthenticated(true);
-      showToast(`Signed in (Demo) as ${found.fullName} (${found.role.replace('_', ' ').toUpperCase()})`);
-      return true;
-    }
-    showToast('Invalid credentials or unrecognised account email.', 'warning');
-    return false;
   };
 
   const logoutUser = async () => {
-    const client = supabase;
-    if (client) {
-      try {
-        await client.auth.signOut();
-      } catch {
-        // ignore
-      }
+    try {
+      await signOut(auth);
+    } catch {
+      // ignore
     }
-
     setCurrentUser(GUEST_USER);
     setIsAuthenticated(false);
-    showToast('Signed out of session. Operating as Public Visitor.', 'info');
+    setWatchlist([]);
+    setAuditLogs([]);
+    setUsersList([]);
+    setRoleInvites([]);
+    showToast('Signed out cleanly.', 'info');
   };
 
   return (
@@ -1506,12 +1074,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isSavingInstitution,
         dbError,
         refreshInstitutions,
+        fetchInstitutionBySlugOrId,
+        loadVerificationHistory,
+        seedBaselineRegistry,
         news,
         scholarships,
         achievements: INITIAL_ACHIEVEMENTS,
         communityTopics,
         auditLogs,
         usersList,
+        roleInvites,
         dataReports,
         watchlist,
         watchlistDrawerOpen,
@@ -1534,16 +1106,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addReview,
         addCommunityTopic,
         updateUserRole,
+        createRoleInvite,
         submitDataReport,
         resolveDataReport,
         currentUser,
         isAuthenticated,
+        isAuthReady,
         isAuthModalOpen,
         setIsAuthModalOpen,
-        loginUser,
+        signInWithGoogle,
         logoutUser,
-        switchRole,
-        isLiveSupabase: isSupabaseConfigured,
+        saveUserProfile,
+        eduWallet,
+        userCertificates,
+        isLiveDatabase: true,
         toast,
         showToast,
       }}
