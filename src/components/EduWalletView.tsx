@@ -74,6 +74,8 @@ export const EduWalletView: React.FC = () => {
   const [ledger, setLedger] = useState<EduLedgerTransaction[]>([]);
   const [redemptions, setRedemptions] = useState<RewardRedemption[]>([]);
   const [redeemingId, setRedeemingId] = useState<string | null>(null);
+  const [rewardCategory, setRewardCategory] = useState<string>('all');
+  const [ledgerFilter, setLedgerFilter] = useState<'all' | 'credit' | 'debit'>('all');
 
   useEffect(() => {
     if (!isAuthenticated || !currentUser.id || currentUser.id === 'guest-visitor') {
@@ -233,7 +235,7 @@ export const EduWalletView: React.FC = () => {
           {/* Left 2 Cols: Rewards Exchange Store */}
           <div className="lg:col-span-2 space-y-4">
             <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4 shadow-sm">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
                 <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                   <Gift className="w-5 h-5 text-teal-700" />
                   <span>Exchange EDU Tokens for Rewards</span>
@@ -241,8 +243,27 @@ export const EduWalletView: React.FC = () => {
                 <span className="text-xs font-mono text-slate-500">Real-Time Redemption</span>
               </div>
 
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {['all', 'Study Pack', 'AI Pass', 'Community Badge', 'Academic Export'].map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setRewardCategory(cat)}
+                    className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
+                      rewardCategory === cat
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    {cat === 'all' ? 'All Rewards' : cat}
+                  </button>
+                ))}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                {REWARD_CATALOG.map((item) => {
+                {REWARD_CATALOG.filter(
+                  (item) => rewardCategory === 'all' || item.category === rewardCategory
+                ).map((item) => {
                   const canAfford = balance >= item.costEdu;
                   return (
                     <div
@@ -252,7 +273,7 @@ export const EduWalletView: React.FC = () => {
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between">
                           <span className="text-[11px] font-semibold text-teal-800">{item.category}</span>
-                          <span className="font-mono font-bold text-amber-800">{item.costEdu} EDU</span>
+                          <span className="font-mono font-bold text-amber-800 tabular-nums">{item.costEdu} EDU</span>
                         </div>
                         <h3 className="text-sm font-bold text-slate-900">{item.title}</h3>
                         <p className="text-slate-600 leading-relaxed">{item.description}</p>
@@ -326,42 +347,73 @@ export const EduWalletView: React.FC = () => {
               </h2>
             </div>
 
-            {ledger.length === 0 ? (
-              <p className="text-slate-500 py-4 leading-relaxed">
-                No EDU token activity yet. Pass a quiz, finish a course, or share verified study notes to earn your first tokens.
-              </p>
-            ) : (
-              <div className="divide-y divide-slate-100 max-h-[520px] overflow-y-auto">
-                {ledger.map((tx) => {
-                  const isCredit = tx.direction === 'credit';
-                  return (
-                    <div key={tx.id} className="py-3 flex items-start justify-between gap-2">
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="font-semibold text-slate-900 flex items-center gap-1">
-                          {isCredit ? (
-                            <ArrowUpRight className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                          ) : (
-                            <ArrowDownRight className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                          )}
-                          <span className="truncate">{SOURCE_LABELS[tx.sourceType] || tx.sourceType}</span>
+            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+              {[
+                { id: 'all', label: 'All' },
+                { id: 'credit', label: 'Earned' },
+                { id: 'debit', label: 'Spent' },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setLedgerFilter(t.id as typeof ledgerFilter)}
+                  className={`flex-1 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                    ledgerFilter === t.id
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {(() => {
+              const visibleLedger = ledger.filter(
+                (tx) => ledgerFilter === 'all' || tx.direction === ledgerFilter
+              );
+              if (visibleLedger.length === 0) {
+                return (
+                  <p className="text-slate-500 py-4 leading-relaxed">
+                    {ledger.length === 0
+                      ? 'No EDU token activity yet. Pass a quiz, finish a course, or share verified study notes to earn your first tokens.'
+                      : 'No transactions matched this filter.'}
+                  </p>
+                );
+              }
+              return (
+                <div className="divide-y divide-slate-100 max-h-[520px] overflow-y-auto">
+                  {visibleLedger.map((tx) => {
+                    const isCredit = tx.direction === 'credit';
+                    return (
+                      <div key={tx.id} className="py-3 flex items-start justify-between gap-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="font-semibold text-slate-900 flex items-center gap-1">
+                            {isCredit ? (
+                              <ArrowUpRight className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            ) : (
+                              <ArrowDownRight className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                            )}
+                            <span className="truncate">{SOURCE_LABELS[tx.sourceType] || tx.sourceType}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 line-clamp-2">{tx.description}</div>
+                          <div className="text-[10px] text-slate-400">
+                            {tx.createdAt ? tx.createdAt.split('T')[0] : 'Just now'}
+                          </div>
                         </div>
-                        <div className="text-[11px] text-slate-500 line-clamp-2">{tx.description}</div>
-                        <div className="text-[10px] text-slate-400">
-                          {tx.createdAt ? tx.createdAt.split('T')[0] : 'Just now'}
-                        </div>
+                        <span
+                          className={`font-mono font-bold shrink-0 tabular-nums ${
+                            isCredit ? 'text-emerald-700' : 'text-amber-700'
+                          }`}
+                        >
+                          {isCredit ? `+${tx.amount}` : `-${tx.amount}`} EDU
+                        </span>
                       </div>
-                      <span
-                        className={`font-mono font-bold shrink-0 tabular-nums ${
-                          isCredit ? 'text-emerald-700' : 'text-amber-700'
-                        }`}
-                      >
-                        {isCredit ? `+${tx.amount}` : `-${tx.amount}`} EDU
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </div>
         </div>
       </div>

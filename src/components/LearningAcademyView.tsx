@@ -32,6 +32,7 @@ import {
   HelpCircle,
   Loader2,
   Sparkles,
+  Share2,
 } from 'lucide-react';
 
 function escapeHtml(text: string): string {
@@ -105,10 +106,17 @@ export const LearningAcademyView: React.FC = () => {
     eduWallet,
     showToast,
     setCurrentTab,
+    academyFocusTab,
+    setAcademyFocusTab,
+    academyFocusCourseId,
+    setAcademyFocusCourseId,
   } = useApp();
 
-  const [activeSubTab, setActiveSubTab] = useState<'courses' | 'quizzes' | 'certificates'>('courses');
+  const [activeSubTab, setActiveSubTab] = useState<'courses' | 'quizzes' | 'certificates'>(academyFocusTab || 'courses');
   const [trackFilter, setTrackFilter] = useState<string>('all');
+  const [courseSearch, setCourseSearch] = useState<string>('');
+  const [quizFilterMode, setQuizFilterMode] = useState<'all' | 'passed'>('all');
+  const [quizSearch, setQuizSearch] = useState<string>('');
 
   const [enrollments, setEnrollments] = useState<CourseEnrollment[]>([]);
   const [quizAttempts, setQuizAttempts] = useState<QuizAttemptRecord[]>([]);
@@ -157,6 +165,23 @@ export const LearningAcademyView: React.FC = () => {
     };
   }, [isAuthenticated, currentUser.id]);
 
+  useEffect(() => {
+    if (academyFocusTab) {
+      setActiveSubTab(academyFocusTab);
+    }
+    if (academyFocusCourseId) {
+      const targetCourse = LEARNING_COURSES.find((c) => c.id === academyFocusCourseId);
+      if (targetCourse) {
+        setActiveCourse(targetCourse);
+        setActiveLessonIndex(0);
+        setInCourseQuiz(false);
+        setCourseAnswers({});
+        setCourseQuizResult(null);
+      }
+      setAcademyFocusCourseId(null);
+    }
+  }, [academyFocusTab, academyFocusCourseId, setAcademyFocusCourseId]);
+
   const enrollmentByCourse = useMemo(() => {
     const map: Record<string, CourseEnrollment> = {};
     enrollments.forEach((e) => {
@@ -182,9 +207,34 @@ export const LearningAcademyView: React.FC = () => {
   }, [quizAttempts]);
 
   const filteredCourses = useMemo(() => {
-    if (trackFilter === 'all') return LEARNING_COURSES;
-    return LEARNING_COURSES.filter((c) => c.track === trackFilter);
-  }, [trackFilter]);
+    const q = courseSearch.trim().toLowerCase();
+    return LEARNING_COURSES.filter((c) => {
+      if (trackFilter !== 'all' && c.track !== trackFilter) return false;
+      if (q) {
+        return (
+          c.title.toLowerCase().includes(q) ||
+          c.track.toLowerCase().includes(q) ||
+          c.description.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [trackFilter, courseSearch]);
+
+  const filteredQuizzes = useMemo(() => {
+    const q = quizSearch.trim().toLowerCase();
+    return PRACTICE_QUIZZES.filter((quiz) => {
+      if (quizFilterMode === 'passed' && !passedQuizById[quiz.id]) return false;
+      if (q) {
+        return (
+          quiz.title.toLowerCase().includes(q) ||
+          quiz.subject.toLowerCase().includes(q) ||
+          quiz.description.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [quizFilterMode, quizSearch, passedQuizById]);
 
   const openCourse = (course: LearningCourse) => {
     setActiveCourse(course);
@@ -623,7 +673,10 @@ export const LearningAcademyView: React.FC = () => {
         <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs shadow-sm">
           <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={() => setActiveSubTab('courses')}
+              onClick={() => {
+                setActiveSubTab('courses');
+                setAcademyFocusTab('courses');
+              }}
               className={`px-4 py-2 rounded-lg font-semibold inline-flex items-center gap-1.5 ${
                 activeSubTab === 'courses'
                   ? 'bg-slate-900 text-white'
@@ -634,7 +687,10 @@ export const LearningAcademyView: React.FC = () => {
               <span>Courses ({LEARNING_COURSES.length})</span>
             </button>
             <button
-              onClick={() => setActiveSubTab('quizzes')}
+              onClick={() => {
+                setActiveSubTab('quizzes');
+                setAcademyFocusTab('quizzes');
+              }}
               className={`px-4 py-2 rounded-lg font-semibold inline-flex items-center gap-1.5 ${
                 activeSubTab === 'quizzes'
                   ? 'bg-slate-900 text-white'
@@ -645,7 +701,10 @@ export const LearningAcademyView: React.FC = () => {
               <span>Practice Quizzes ({PRACTICE_QUIZZES.length})</span>
             </button>
             <button
-              onClick={() => setActiveSubTab('certificates')}
+              onClick={() => {
+                setActiveSubTab('certificates');
+                setAcademyFocusTab('certificates');
+              }}
               className={`px-4 py-2 rounded-lg font-semibold inline-flex items-center gap-1.5 ${
                 activeSubTab === 'certificates'
                   ? 'bg-slate-900 text-white'
@@ -680,84 +739,116 @@ export const LearningAcademyView: React.FC = () => {
         {/* Courses Tab */}
         {activeSubTab === 'courses' && (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              {['all', 'UTME & Secondary', 'Undergraduate GST', 'Tech & Engineering', 'Scholarships & Research', 'Civic & Digital Economy'].map(
-                (t) => (
-                  <button
-                    key={t}
-                    onClick={() => setTrackFilter(t)}
-                    className={`px-3 py-1.5 rounded-lg font-medium ${
-                      trackFilter === t
-                        ? 'bg-teal-700 text-white'
-                        : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    {t === 'all' ? 'All Tracks' : t}
-                  </button>
-                )
-              )}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                {['all', 'UTME & Secondary', 'Undergraduate GST', 'Tech & Engineering', 'Scholarships & Research', 'Civic & Digital Economy'].map(
+                  (t) => (
+                    <button
+                      key={t}
+                      onClick={() => setTrackFilter(t)}
+                      className={`px-3 py-1.5 rounded-lg font-medium ${
+                        trackFilter === t
+                          ? 'bg-teal-700 text-white'
+                          : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {t === 'all' ? 'All Tracks' : t}
+                    </button>
+                  )
+                )}
+              </div>
+
+              <div className="relative md:w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={courseSearch}
+                  onChange={(e) => setCourseSearch(e.target.value)}
+                  placeholder="Search courses..."
+                  className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-200 rounded-lg text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-teal-600"
+                />
+              </div>
             </div>
 
-            <div className="responsive-grid-3">
-              {filteredCourses.map((course) => {
-                const enroll = enrollmentByCourse[course.id];
-                const cert = certByCourse[course.id];
-                const lessonsDone = enroll?.completedLessonIds.length || 0;
-                return (
-                  <div
-                    key={course.id}
-                    className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col justify-between gap-4 text-xs"
-                  >
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-teal-800">{course.track}</span>
-                        <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-900 font-bold font-mono tabular-nums inline-flex items-center gap-1">
-                          <Coins className="w-3 h-3 text-amber-600" />
-                          +{course.rewardEdu} EDU
-                        </span>
-                      </div>
-
-                      <h3 className="text-base font-bold text-slate-900 leading-snug">{course.title}</h3>
-                      <p className="text-slate-600 leading-relaxed">{course.description}</p>
-
-                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 pt-1">
-                        <span className="inline-flex items-center gap-1">
-                          <BookOpen className="w-3.5 h-3.5 text-teal-700" />
-                          {course.lessons.length} Lessons
-                        </span>
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="w-3.5 h-3.5 text-slate-400" />
-                          {course.estimatedHours}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="pt-3 border-t border-slate-100 space-y-2.5">
-                      {isAuthenticated && (
-                        <div className="flex items-center justify-between text-[11px] text-slate-500">
-                          <span>
-                            Progress: {lessonsDone}/{course.lessons.length} lessons
+            {filteredCourses.length === 0 ? (
+              <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-xs text-slate-500">
+                No courses matched your filter. Try clearing the search box or switching tracks.
+              </div>
+            ) : (
+              <div className="responsive-grid-3">
+                {filteredCourses.map((course) => {
+                  const enroll = enrollmentByCourse[course.id];
+                  const cert = certByCourse[course.id];
+                  const lessonsDone = enroll?.completedLessonIds.length || 0;
+                  const pct = cert
+                    ? 100
+                    : course.lessons.length > 0
+                      ? Math.round((lessonsDone / course.lessons.length) * 100)
+                      : 0;
+                  return (
+                    <div
+                      key={course.id}
+                      className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col justify-between gap-4 text-xs"
+                    >
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-teal-800">{course.track}</span>
+                          <span className="font-mono tabular-nums font-bold text-amber-800 inline-flex items-center gap-1">
+                            <Coins className="w-3.5 h-3.5 text-amber-600" />
+                            +{course.rewardEdu} EDU
                           </span>
-                          {cert && (
-                            <span className="text-emerald-700 font-bold inline-flex items-center gap-1">
-                              <ShieldCheck className="w-3.5 h-3.5" />
-                              Certified ({cert.scorePercent}%)
-                            </span>
-                          )}
                         </div>
-                      )}
-                      <button
-                        onClick={() => openCourse(course)}
-                        className="w-full py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg inline-flex items-center justify-center gap-1.5"
-                      >
-                        <span>{cert ? 'Review Course & Certificate' : lessonsDone > 0 ? 'Continue Learning' : 'Start Course'}</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
+
+                        <h3 className="text-base font-bold text-slate-900 leading-snug">{course.title}</h3>
+                        <p className="text-slate-600 leading-relaxed">{course.description}</p>
+
+                        <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 pt-1">
+                          <span className="inline-flex items-center gap-1">
+                            <BookOpen className="w-3.5 h-3.5 text-teal-700" />
+                            {course.lessons.length} Lessons
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="w-3.5 h-3.5 text-slate-400" />
+                            {course.estimatedHours}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                        {isAuthenticated && (
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-[11px] text-slate-500">
+                              <span className="font-mono tabular-nums">
+                                {lessonsDone}/{course.lessons.length} lessons ({pct}%)
+                              </span>
+                              {cert && (
+                                <span className="text-emerald-700 font-bold inline-flex items-center gap-1">
+                                  <ShieldCheck className="w-3.5 h-3.5" />
+                                  Certified ({cert.scorePercent}%)
+                                </span>
+                              )}
+                            </div>
+                            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                              <div
+                                className={`h-full rounded-full transition-all ${cert ? 'bg-emerald-600' : 'bg-teal-600'}`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        )}
+                        <button
+                          onClick={() => openCourse(course)}
+                          className="w-full py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg inline-flex items-center justify-center gap-1.5"
+                        >
+                          <span>{cert ? 'Review Course & Certificate' : lessonsDone > 0 ? 'Continue Learning' : 'Start Course'}</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 
@@ -881,49 +972,97 @@ export const LearningAcademyView: React.FC = () => {
                 </form>
               </div>
             ) : (
-              <div className="responsive-grid-3">
-                {PRACTICE_QUIZZES.map((quiz) => {
-                  const completed = passedQuizById[quiz.id];
-                  return (
-                    <div
-                      key={quiz.id}
-                      className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col justify-between gap-4 text-xs"
+              <div className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                  <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
+                    <button
+                      type="button"
+                      onClick={() => setQuizFilterMode('all')}
+                      className={`px-3 py-1.5 rounded-md font-semibold transition-colors ${
+                        quizFilterMode === 'all'
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
                     >
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="font-semibold text-teal-800">{quiz.subject}</span>
-                          <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-900 font-bold font-mono">
-                            +{quiz.rewardEdu} EDU
-                          </span>
-                        </div>
-                        <h3 className="text-base font-bold text-slate-900">{quiz.title}</h3>
-                        <p className="text-slate-600 leading-relaxed">{quiz.description}</p>
-                        <div className="text-[11px] text-slate-500">
-                          {quiz.questions.length} Questions · {quiz.durationMinutes} mins · Pass ≥ {quiz.passScorePercent}%
-                        </div>
-                      </div>
+                      All Quizzes ({PRACTICE_QUIZZES.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setQuizFilterMode('passed')}
+                      className={`px-3 py-1.5 rounded-md font-semibold transition-colors ${
+                        quizFilterMode === 'passed'
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      My Passed Attempts ({Object.keys(passedQuizById).length})
+                    </button>
+                  </div>
 
-                      <div className="pt-3 border-t border-slate-100 space-y-2">
-                        {completed && (
-                          <div className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Passed ({completed.scorePercent}%) · Reward Claimed</span>
-                          </div>
-                        )}
-                        <button
-                          onClick={() => {
-                            setActiveQuiz(quiz);
-                            setQuizAnswers({});
-                            setQuizResult(null);
-                          }}
-                          className="w-full py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg"
+                  <div className="relative sm:w-64">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={quizSearch}
+                      onChange={(e) => setQuizSearch(e.target.value)}
+                      placeholder="Search practice quizzes..."
+                      className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-200 rounded-lg text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-teal-600"
+                    />
+                  </div>
+                </div>
+
+                {filteredQuizzes.length === 0 ? (
+                  <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-xs text-slate-500">
+                    {quizFilterMode === 'passed'
+                      ? 'You have not passed any practice quiz yet. Switch to All Quizzes to take your first drill.'
+                      : 'No quizzes matched your search.'}
+                  </div>
+                ) : (
+                  <div className="responsive-grid-3">
+                    {filteredQuizzes.map((quiz) => {
+                      const completed = passedQuizById[quiz.id];
+                      return (
+                        <div
+                          key={quiz.id}
+                          className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col justify-between gap-4 text-xs"
                         >
-                          {completed ? 'Retake Practice Drill' : 'Start Quiz & Earn EDU'}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between">
+                              <span className="font-semibold text-teal-800">{quiz.subject}</span>
+                              <span className="font-mono tabular-nums font-bold text-amber-800">
+                                +{quiz.rewardEdu} EDU
+                              </span>
+                            </div>
+                            <h3 className="text-base font-bold text-slate-900">{quiz.title}</h3>
+                            <p className="text-slate-600 leading-relaxed">{quiz.description}</p>
+                            <div className="text-[11px] text-slate-500">
+                              {quiz.questions.length} Questions · {quiz.durationMinutes} mins · Pass ≥ {quiz.passScorePercent}%
+                            </div>
+                          </div>
+
+                          <div className="pt-3 border-t border-slate-100 space-y-2">
+                            {completed && (
+                              <div className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Passed ({completed.scorePercent}%) · Reward Claimed</span>
+                              </div>
+                            )}
+                            <button
+                              onClick={() => {
+                                setActiveQuiz(quiz);
+                                setQuizAnswers({});
+                                setQuizResult(null);
+                              }}
+                              className="w-full py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg"
+                            >
+                              {completed ? 'Retake Practice Drill' : 'Start Quiz & Earn EDU'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1082,7 +1221,23 @@ export const LearningAcademyView: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const summary = `EduSphere Nigeria Verified Certificate\nRecipient: ${selectedCert.recipientName}\nCourse: ${selectedCert.courseTitle} (${selectedCert.scorePercent}%)\nVerification Code: ${selectedCert.verificationCode}`;
+                  try {
+                    await navigator.clipboard?.writeText(summary);
+                    showToast(`Copied verification code ${selectedCert.verificationCode} to clipboard.`, 'success');
+                  } catch {
+                    showToast(`Verification Code: ${selectedCert.verificationCode}`, 'info');
+                  }
+                }}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <Share2 className="w-4 h-4" />
+                <span>Copy Verification Details</span>
+              </button>
               <button
                 onClick={() => downloadCertificateHtml(selectedCert)}
                 className="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"

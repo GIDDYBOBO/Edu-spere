@@ -30,7 +30,7 @@ import {
   INITIAL_ACHIEVEMENTS,
   INITIAL_COMMUNITY_TOPICS,
 } from '../data/initialData';
-import { auth, googleProvider, extractReadableFirestoreError } from '../lib/firebase';
+import { auth, db, googleProvider, isFirebaseConfigured, firebaseInitError, extractReadableFirestoreError } from '../lib/firebase';
 import {
   syncGoogleUserProfile,
   listUsersFromFirestore,
@@ -61,6 +61,7 @@ import { getInstitutionCompleteness } from '../services/institutionService';
 
 export type NavigationTab =
   | 'home'
+  | 'dashboard'
   | 'schools'
   | 'career_guide'
   | 'news'
@@ -94,6 +95,11 @@ interface AppContextType {
   selectedInstitutionId: string | null;
   setSelectedInstitutionId: (id: string | null) => void;
   openInstitutionProfile: (idOrSlug: string) => void;
+  academyFocusTab: 'courses' | 'quizzes' | 'certificates';
+  setAcademyFocusTab: (subTab: 'courses' | 'quizzes' | 'certificates') => void;
+  academyFocusCourseId: string | null;
+  setAcademyFocusCourseId: (courseId: string | null) => void;
+  openAcademySection: (subTab: 'courses' | 'quizzes' | 'certificates', courseId?: string | null) => void;
 
   // Search & Global Filters
   searchQuery: string;
@@ -245,7 +251,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     // Ignore '#/admin' so master admin dashboard is strictly hidden behind '/#prince'
     const validTabs: NavigationTab[] = [
-      'home', 'schools', 'career_guide', 'news', 'admissions', 'scholarships',
+      'home', 'dashboard', 'schools', 'career_guide', 'news', 'admissions', 'scholarships',
       'rankings', 'students', 'resources', 'community', 'academy', 'rewards',
       'registrar_portal', 'profile',
     ];
@@ -258,6 +264,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const initialRoute = parseHashRoute();
   const [currentTab, setCurrentTabState] = useState<NavigationTab>(initialRoute.tab);
   const [selectedInstitutionId, setSelectedInstitutionIdState] = useState<string | null>(initialRoute.instId);
+  const [academyFocusTab, setAcademyFocusTab] = useState<'courses' | 'quizzes' | 'certificates'>('courses');
+  const [academyFocusCourseId, setAcademyFocusCourseId] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filterLevel, setFilterLevel] = useState('all');
@@ -299,6 +307,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Subscribe to Firebase Auth State
   useEffect(() => {
+    if (!isFirebaseConfigured || !auth) {
+      setCurrentUser(GUEST_USER);
+      setIsAuthenticated(false);
+      setWatchlist([]);
+      setUsersList([]);
+      setRoleInvites([]);
+      setAuditLogs([]);
+      setIsAuthReady(true);
+      return;
+    }
+
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) {
         setCurrentUser(GUEST_USER);
@@ -354,6 +373,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Merge 705+ Nigerian baseline institutions with live Cloud Firestore records
   const refreshInstitutions = useCallback(async () => {
     if (!isAuthReady) return;
+    if (!isFirebaseConfigured || !db) {
+      setInstitutions(
+        [...INITIAL_INSTITUTIONS].sort(
+          (a, b) => (a.nationalRanking || 999) - (b.nationalRanking || 999)
+        )
+      );
+      setDbError(firebaseInitError);
+      setIsLoadingInstitutions(false);
+      return;
+    }
     setIsLoadingInstitutions(true);
     setDbError(null);
     try {
@@ -466,6 +495,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSelectedInstitutionIdState(target);
     window.location.hash = `/school/${encodeURIComponent(target)}`;
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openAcademySection = (
+    subTab: 'courses' | 'quizzes' | 'certificates' = 'courses',
+    courseId: string | null = null
+  ) => {
+    setAcademyFocusTab(subTab);
+    setAcademyFocusCourseId(courseId);
+    setCurrentTab('academy');
   };
 
   const resetFilters = () => {
@@ -1018,6 +1056,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const signInWithGoogle = async (): Promise<boolean> => {
+    if (!isFirebaseConfigured || !auth) {
+      showToast(
+        firebaseInitError || 'Firebase sign-in is not configured in this deployment environment.',
+        'warning'
+      );
+      return false;
+    }
     try {
       const result = await signInWithPopup(auth, googleProvider);
       if (result.user) {
@@ -1040,7 +1085,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logoutUser = async () => {
     try {
-      await signOut(auth);
+      if (auth) {
+        await signOut(auth);
+      }
     } catch {
       // ignore
     }
@@ -1061,6 +1108,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         selectedInstitutionId,
         setSelectedInstitutionId,
         openInstitutionProfile,
+        academyFocusTab,
+        setAcademyFocusTab,
+        academyFocusCourseId,
+        setAcademyFocusCourseId,
+        openAcademySection,
         searchQuery,
         setSearchQuery,
         filterLevel,
@@ -1119,7 +1171,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         saveUserProfile,
         eduWallet,
         userCertificates,
-        isLiveDatabase: true,
+        isLiveDatabase: Boolean(isFirebaseConfigured && db),
         toast,
         showToast,
       }}

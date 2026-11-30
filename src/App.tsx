@@ -23,6 +23,7 @@ import { ProfileView } from './components/ProfileView';
 import { RegistrarPortalView } from './components/RegistrarPortalView';
 import { LearningAcademyView } from './components/LearningAcademyView';
 import { EduWalletView } from './components/EduWalletView';
+import { StudentDashboardView } from './components/StudentDashboardView';
 import { AuthModal } from './components/AuthModal';
 import { FirebaseErrorBoundary } from './components/FirebaseErrorBoundary';
 import { CheckCircle2, AlertCircle, Info, X, Bookmark } from 'lucide-react';
@@ -52,6 +53,8 @@ const MainContent: React.FC = () => {
     switch (currentTab) {
       case 'home':
         return <HomeView />;
+      case 'dashboard':
+        return <StudentDashboardView />;
       case 'schools':
         return <DirectoryView />;
       case 'career_guide':

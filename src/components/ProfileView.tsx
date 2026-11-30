@@ -16,6 +16,8 @@ import {
   Loader2,
   Award,
   Coins,
+  ArrowLeft,
+  LogOut,
 } from 'lucide-react';
 
 const ACADEMIC_STATUS_OPTIONS: NonNullable<UserProfile['academicStatus']>[] = [
@@ -38,6 +40,7 @@ export const ProfileView: React.FC = () => {
     setCurrentTab,
     eduWallet,
     userCertificates,
+    logoutUser,
   } = useApp();
 
   const [fullName, setFullName] = useState(currentUser.fullName || '');
@@ -220,15 +223,36 @@ export const ProfileView: React.FC = () => {
           >
             <div className="border-b border-slate-100 pb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-base font-bold text-slate-900">Academic & Personal Details</h2>
+                <h2 className="text-base font-bold text-slate-900">Academic &amp; Personal Details</h2>
                 <p className="text-slate-500">Signed in as {currentUser.email}</p>
               </div>
-              {savedNotice && (
-                <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-md">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Saved to Cloud Firestore</span>
-                </span>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {savedNotice && (
+                  <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-md">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Saved</span>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setCurrentTab('dashboard')}
+                  className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg font-semibold inline-flex items-center gap-1"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Dashboard</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await logoutUser();
+                    setCurrentTab('home');
+                  }}
+                  className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg font-semibold inline-flex items-center gap-1"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sign Out</span>
+                </button>
+              </div>
             </div>
 
             {errorMsg && (

@@ -16,7 +16,7 @@ import {
   Timestamp,
 } from 'firebase/firestore';
 import type { User as FirebaseUser } from 'firebase/auth';
-import { db, OperationType, handleFirestoreError } from '../lib/firebase';
+import { db, isFirebaseConfigured, OperationType, handleFirestoreError } from '../lib/firebase';
 import { ensureEduWalletExists } from './eduRewardsService';
 import {
   Institution,
@@ -2005,6 +2005,7 @@ export async function reviewInstitutionChangeProposal(
 export function subscribeResourceMetrics(
   onChange: (counts: Record<string, number>) => void
 ): () => void {
+  if (!isFirebaseConfigured || !db) return () => {};
   return onSnapshot(
     collection(db, 'resource_metrics'),
     (snap) => {
@@ -2049,6 +2050,7 @@ export async function incrementResourceMetricInFirestore(resourceId: string): Pr
 export function subscribeSharedResources(
   onChange: (items: SharedResourceItem[]) => void
 ): () => void {
+  if (!isFirebaseConfigured || !db) return () => {};
   const q = query(collection(db, 'shared_resources'), orderBy('createdAt', 'desc'), limit(60));
   return onSnapshot(
     q,
@@ -2182,6 +2184,7 @@ export async function incrementSharedResourceDownloadInFirestore(resourceId: str
 export function subscribeStudyCommunities(
   onChange: (items: StudyCommunity[]) => void
 ): () => void {
+  if (!isFirebaseConfigured || !db) return () => {};
   const q = query(collection(db, 'study_communities'), orderBy('memberCount', 'desc'), limit(40));
   return onSnapshot(
     q,
@@ -2286,6 +2289,7 @@ export async function toggleJoinStudyCommunityInFirestore(
 export function subscribeCommunityPosts(
   onChange: (posts: CommunityPost[]) => void
 ): () => void {
+  if (!isFirebaseConfigured || !db) return () => {};
   const q = query(collection(db, 'community_posts'), orderBy('createdAt', 'desc'), limit(60));
   return onSnapshot(
     q,

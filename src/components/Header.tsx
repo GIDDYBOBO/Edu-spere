@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useApp, NavigationTab } from '../context/AppContext';
-import { Menu, X, ChevronDown, User, LogIn, Coins } from 'lucide-react';
+import { Menu, X, ChevronDown, User, LogIn, Coins, LayoutDashboard } from 'lucide-react';
 
 export const Header: React.FC = () => {
   const {
@@ -152,9 +152,10 @@ export const Header: React.FC = () => {
                   <span>{eduWallet?.balance ?? 0} EDU</span>
                 </button>
                 <button
-                  onClick={() => handleNavClick('profile')}
+                  onClick={() => handleNavClick('dashboard')}
+                  title="Open Student Dashboard"
                   className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
-                    currentTab === 'profile'
+                    currentTab === 'dashboard'
                       ? 'bg-teal-700 border-teal-500 text-white'
                       : 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
                   }`}
@@ -162,7 +163,7 @@ export const Header: React.FC = () => {
                   <span className="w-5 h-5 rounded-md bg-teal-600 text-white flex items-center justify-center text-[11px] font-bold">
                     {userInitial}
                   </span>
-                  <span className="max-w-[120px] truncate">{currentUser.fullName.split(' ')[0] || 'My Profile'}</span>
+                  <span className="max-w-[120px] truncate">{currentUser.fullName.split(' ')[0] || 'Dashboard'}</span>
                 </button>
               </>
             ) : (
@@ -180,11 +181,11 @@ export const Header: React.FC = () => {
           <div className="flex items-center gap-2 shrink-0 lg:hidden">
             {isAuthenticated ? (
               <button
-                onClick={() => handleNavClick('profile')}
+                onClick={() => handleNavClick('dashboard')}
                 className="p-2 text-teal-400 hover:text-white"
-                aria-label="My Profile"
+                aria-label="Student Dashboard"
               >
-                <User className="w-5 h-5" />
+                <LayoutDashboard className="w-5 h-5" />
               </button>
             ) : (
               <button
@@ -248,6 +249,15 @@ export const Header: React.FC = () => {
             {isAuthenticated ? (
               <>
                 <button
+                  onClick={() => handleNavClick('dashboard')}
+                  className={`w-full text-left px-3 py-2 text-sm rounded-md font-medium flex items-center gap-2 ${
+                    currentTab === 'dashboard' ? 'bg-teal-950/60 text-teal-300' : 'text-teal-300'
+                  }`}
+                >
+                  <LayoutDashboard className="w-4 h-4" />
+                  <span>Student Dashboard</span>
+                </button>
+                <button
                   onClick={() => handleNavClick('rewards')}
                   className="w-full text-left px-3 py-2 text-sm rounded-md text-amber-300 font-medium flex items-center justify-between"
                 >
@@ -259,10 +269,10 @@ export const Header: React.FC = () => {
                 </button>
                 <button
                   onClick={() => handleNavClick('profile')}
-                  className="w-full text-left px-3 py-2 text-sm rounded-md text-teal-300 font-medium flex items-center gap-2"
+                  className="w-full text-left px-3 py-2 text-sm rounded-md text-slate-300 font-medium flex items-center gap-2"
                 >
                   <User className="w-4 h-4" />
-                  <span>My Profile & Watchlist</span>
+                  <span>My Profile &amp; Watchlist</span>
                 </button>
               </>
             ) : (

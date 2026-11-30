@@ -5,6 +5,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { intelligenceEngine } from './server/intelligenceEngine.js';
+import { requireIntelligenceAdmin } from './server/intelligenceAuth.js';
+import type {
+  EducationIntelligenceCategory,
+  IntelligenceArticle,
+  IntelligencePublicationStatus,
+  IntelligenceSourceKind,
+} from './server/intelligenceTypes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -491,6 +499,175 @@ async function startServer() {
     }
   });
 
+  // ------------------------------------------------------------------
+  // AUTOMATED EDUCATION INTELLIGENCE CENTRE ROUTES
+  // ------------------------------------------------------------------
+
+  app.get('/api/intelligence/articles', (req: Request, res: Response) => {
+    const articles = intelligenceEngine.listPublicArticles({
+      category: typeof req.query.category === 'string' ? req.query.category : undefined,
+      country: typeof req.query.country === 'string' ? req.query.country : undefined,
+      institution_id:
+        typeof req.query.institution_id === 'string' ? req.query.institution_id : undefined,
+      education_level:
+        typeof req.query.education_level === 'string' ? req.query.education_level : undefined,
+      source_id: typeof req.query.source_id === 'string' ? req.query.source_id : undefined,
+      official_only: req.query.official_only === 'true',
+      date_from: typeof req.query.date_from === 'string' ? req.query.date_from : undefined,
+      date_to: typeof req.query.date_to === 'string' ? req.query.date_to : undefined,
+      q: typeof req.query.q === 'string' ? req.query.q : undefined,
+      limit: typeof req.query.limit === 'string' ? Number(req.query.limit) : 160,
+    });
+    const sources = intelligenceEngine.getPublicSourcesSummary();
+    const overview = intelligenceEngine.getAdminOverview();
+    res.json({
+      ok: true,
+      articles,
+      sources,
+      meta: {
+        total_published: overview.stats.published_count,
+        last_sync_at: overview.stats.last_sync_at,
+        next_sync_at: overview.stats.next_sync_at,
+        sync_interval_minutes: overview.stats.sync_interval_minutes,
+      },
+    });
+  });
+
+  app.get('/api/intelligence/admin/overview', requireIntelligenceAdmin, (_req: Request, res: Response) => {
+    const overview = intelligenceEngine.getAdminOverview();
+    res.json({ ok: true, ...overview });
+  });
+
+  let lastManualSyncRequestMs = 0;
+  app.post('/api/intelligence/admin/sync', requireIntelligenceAdmin, async (_req: Request, res: Response) => {
+    const now = Date.now();
+    if (now - lastManualSyncRequestMs < 10_000) {
+      res.status(429).json({
+        ok: false,
+        error: 'Please wait at least 10 seconds between manual sync requests.',
+      });
+      return;
+    }
+    lastManualSyncRequestMs = now;
+    try {
+      const log = await intelligenceEngine.runSyncCycle('manual');
+      const overview = intelligenceEngine.getAdminOverview();
+      res.json({ ok: true, log, ...overview });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Sync cycle failed.',
+      });
+    }
+  });
+
+  app.post('/api/intelligence/cron-sync', async (req: Request, res: Response) => {
+    const configuredSecret = (process.env.INTELLIGENCE_CRON_SECRET || '').trim();
+    if (!configuredSecret) {
+      res.status(503).json({
+        ok: false,
+        error: 'INTELLIGENCE_CRON_SECRET is not configured on the server.',
+      });
+      return;
+    }
+    const provided = String(req.headers['x-cron-secret'] || '');
+    if (!provided || provided !== configuredSecret) {
+      res.status(401).json({ ok: false, error: 'Unauthorized cron trigger.' });
+      return;
+    }
+    const log = await intelligenceEngine.runSyncCycle('cron');
+    res.json({ ok: true, log });
+  });
+
+  app.patch(
+    '/api/intelligence/admin/sources/:sourceId',
+    requireIntelligenceAdmin,
+    (req: Request, res: Response) => {
+      const sourceId = String(req.params.sourceId || '').trim();
+      const { enabled } = req.body as { enabled?: unknown };
+      if (typeof enabled !== 'boolean') {
+        res.status(400).json({ ok: false, error: 'Field "enabled" must be a boolean.' });
+        return;
+      }
+      try {
+        const updated = intelligenceEngine.toggleSource(sourceId, enabled);
+        res.json({ ok: true, source: updated });
+      } catch (err) {
+        res.status(400).json({
+          ok: false,
+          error: err instanceof Error ? err.message : 'Unable to update source.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/intelligence/admin/sources',
+    requireIntelligenceAdmin,
+    async (req: Request, res: Response) => {
+      const body = req.body as {
+        name?: string;
+        feed_url?: string;
+        website_url?: string;
+        country?: string;
+        default_category?: EducationIntelligenceCategory;
+        education_level?: IntelligenceArticle['education_level'];
+        source_kind?: IntelligenceSourceKind;
+      };
+      if (!body?.name?.trim() || !body?.feed_url?.trim()) {
+        res.status(400).json({
+          ok: false,
+          error: 'Source name and RSS/Atom feed URL are required.',
+        });
+        return;
+      }
+      try {
+        const created = await intelligenceEngine.addCustomRssSource({
+          name: body.name,
+          feed_url: body.feed_url,
+          website_url: body.website_url,
+          country: body.country || 'Nigeria',
+          default_category: body.default_category || 'Nigerian Education News',
+          education_level: body.education_level || 'All',
+          source_kind: body.source_kind || 'media',
+        });
+        res.status(201).json({ ok: true, source: created });
+      } catch (err) {
+        res.status(400).json({
+          ok: false,
+          error: err instanceof Error ? err.message : 'Unable to register RSS feed.',
+        });
+      }
+    }
+  );
+
+  app.patch(
+    '/api/intelligence/admin/articles/:articleId',
+    requireIntelligenceAdmin,
+    (req: Request, res: Response) => {
+      const articleId = String(req.params.articleId || '').trim();
+      const body = req.body as {
+        publication_status?: IntelligencePublicationStatus;
+        category?: EducationIntelligenceCategory;
+        is_featured?: boolean;
+        flag_reason?: string | null;
+      };
+      try {
+        const updated = intelligenceEngine.moderateArticle(
+          articleId,
+          req.adminCaller?.email || 'admin',
+          body
+        );
+        res.json({ ok: true, article: updated });
+      } catch (err) {
+        res.status(400).json({
+          ok: false,
+          error: err instanceof Error ? err.message : 'Unable to moderate article.',
+        });
+      }
+    }
+  );
+
   app.post('/api/career-guide', async (req: Request, res: Response) => {
     const ai = createGeminiClient();
     if (!ai) {
@@ -626,9 +803,10 @@ async function startServer() {
 
   const distDir = path.resolve(__dirname, 'dist');
   const distIndexPath = path.join(distDir, 'index.html');
+  const hasDistBuild = fs.existsSync(distIndexPath);
   const isProd =
-    process.env.NODE_ENV === 'production' ||
-    (process.env.npm_lifecycle_event === 'start' && fs.existsSync(distIndexPath));
+    hasDistBuild &&
+    (process.env.NODE_ENV === 'production' || process.env.npm_lifecycle_event === 'start');
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -646,6 +824,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`EduSphere Nigeria server listening on http://0.0.0.0:${PORT}`);
+    intelligenceEngine.startScheduler(true);
   });
 }
 

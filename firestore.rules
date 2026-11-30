@@ -665,6 +665,143 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidIntelligenceArticle(data, articleId) {
+      return data.keys().hasAll([
+        'id', 'title', 'description', 'source_name', 'source_url', 'article_url',
+        'category', 'country', 'education_level', 'source_type', 'source_id',
+        'published_at', 'retrieved_at', 'created_at', 'updated_at', 'is_official',
+        'relevance_status', 'relevance_score', 'relevance_reason', 'publication_status',
+        'external_article_id', 'deduplication_hash', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'title', 'description', 'source_name', 'source_url', 'article_url',
+          'image_url', 'category', 'country', 'institution_id', 'institution_name',
+          'education_level', 'source_type', 'source_id', 'published_at', 'retrieved_at',
+          'created_at', 'updated_at', 'is_official', 'relevance_status', 'relevance_score',
+          'relevance_reason', 'publication_status', 'external_article_id',
+          'deduplication_hash', 'is_featured', 'flag_reason', 'moderated_by',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == articleId && data.id.size() <= 160
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 400
+        && data.description is string && data.description.size() <= 2000
+        && data.source_name is string && data.source_name.size() >= 2 && data.source_name.size() <= 200
+        && data.source_url is string && data.source_url.size() >= 4 && data.source_url.size() <= 500
+        && data.article_url is string && data.article_url.size() >= 8 && data.article_url.size() <= 800
+        && (!('image_url' in data) || data.image_url == null || (data.image_url is string && data.image_url.size() <= 800))
+        && data.category in [
+          'Nigerian Education News',
+          'International Education News',
+          'University Updates',
+          'Polytechnic Updates',
+          'College of Education Updates',
+          'Primary and Secondary School Updates',
+          'JAMB and UTME',
+          'WAEC, NECO and NABTEB',
+          'Admissions and Matriculation',
+          'Scholarships and Grants',
+          'Student Opportunities',
+          'Education Policies and Reforms',
+          'School Fees and Academic Calendars',
+          'Accreditation and Approved Programmes',
+          'Examination Timetables and Results',
+          'School Closures and Resumption',
+          'Research and Academic Achievements',
+          'Educational Technology',
+          'Online Learning and Professional Development',
+          'International Scholarships and Study Opportunities'
+        ]
+        && data.country is string && data.country.size() >= 2 && data.country.size() <= 80
+        && (!('institution_id' in data) || data.institution_id == null || (data.institution_id is string && data.institution_id.size() <= 128))
+        && (!('institution_name' in data) || data.institution_name == null || (data.institution_name is string && data.institution_name.size() <= 200))
+        && data.education_level in ['All', 'University', 'Polytechnic', 'College of Education', 'Secondary & Primary', 'Examination Body', 'International']
+        && data.source_type in ['official_gov', 'official_institution', 'media', 'international']
+        && data.source_id is string && data.source_id.size() >= 1 && data.source_id.size() <= 128
+        && data.published_at is string && data.published_at.size() >= 4 && data.published_at.size() <= 64
+        && data.retrieved_at is string && data.retrieved_at.size() >= 4 && data.retrieved_at.size() <= 64
+        && data.created_at is string && data.created_at.size() >= 4 && data.created_at.size() <= 64
+        && data.updated_at is string && data.updated_at.size() >= 4 && data.updated_at.size() <= 64
+        && data.is_official is bool
+        && data.relevance_status in ['relevant', 'uncertain', 'rejected']
+        && data.relevance_score is number && data.relevance_score >= 0 && data.relevance_score <= 100
+        && data.relevance_reason is string && data.relevance_reason.size() <= 400
+        && data.publication_status in ['published', 'pending_review', 'rejected', 'unpublished', 'flagged']
+        && data.external_article_id is string && data.external_article_id.size() >= 1 && data.external_article_id.size() <= 400
+        && data.deduplication_hash is string && data.deduplication_hash.size() >= 8 && data.deduplication_hash.size() <= 128
+        && (!('is_featured' in data) || data.is_featured is bool)
+        && (!('flag_reason' in data) || data.flag_reason == null || (data.flag_reason is string && data.flag_reason.size() <= 400))
+        && (!('moderated_by' in data) || data.moderated_by == null || (data.moderated_by is string && data.moderated_by.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIntelligenceSource(data, sourceId) {
+      return data.keys().hasAll([
+        'id', 'name', 'source_kind', 'integration_type', 'website_url', 'country',
+        'default_category', 'education_level', 'is_official_source', 'verified_origin',
+        'enabled', 'status_note', 'health_status', 'articles_imported_count',
+        'consecutive_failures', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'name', 'source_kind', 'integration_type', 'provider_key',
+          'website_url', 'feed_url', 'country', 'default_category', 'education_level',
+          'is_official_source', 'verified_origin', 'enabled', 'status_note',
+          'health_status', 'last_checked_at', 'last_success_at', 'last_error',
+          'articles_imported_count', 'consecutive_failures', 'updatedAt'
+        ])
+        && data.id is string && data.id == sourceId && data.id.size() <= 128
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 200
+        && data.source_kind in ['official_gov', 'official_institution', 'media', 'international']
+        && data.integration_type in ['rss', 'atom', 'news_api', 'pending_official']
+        && (!('provider_key' in data) || data.provider_key == null || data.provider_key in ['gnews', 'mediastack'])
+        && data.website_url is string && data.website_url.size() >= 4 && data.website_url.size() <= 500
+        && (!('feed_url' in data) || data.feed_url == null || (data.feed_url is string && data.feed_url.size() <= 500))
+        && data.country is string && data.country.size() >= 2 && data.country.size() <= 80
+        && data.default_category is string && data.default_category.size() >= 2 && data.default_category.size() <= 120
+        && data.education_level is string && data.education_level.size() >= 2 && data.education_level.size() <= 80
+        && data.is_official_source is bool
+        && data.verified_origin is bool
+        && data.enabled is bool
+        && data.status_note is string && data.status_note.size() <= 600
+        && data.health_status in ['healthy', 'degraded', 'disabled', 'unconfigured']
+        && (!('last_checked_at' in data) || data.last_checked_at == null || (data.last_checked_at is string && data.last_checked_at.size() <= 64))
+        && (!('last_success_at' in data) || data.last_success_at == null || (data.last_success_at is string && data.last_success_at.size() <= 64))
+        && (!('last_error' in data) || data.last_error == null || (data.last_error is string && data.last_error.size() <= 500))
+        && data.articles_imported_count is number && data.articles_imported_count >= 0
+        && data.consecutive_failures is number && data.consecutive_failures >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIntelligenceSyncLog(data, logId) {
+      return data.keys().hasAll([
+        'id', 'started_at', 'finished_at', 'trigger', 'status',
+        'sources_checked', 'sources_succeeded', 'sources_failed',
+        'fetched_count', 'accepted_count', 'review_queued_count',
+        'rejected_count', 'deduplicated_count', 'createdAt'
+      ])
+        && data.keys().hasOnly([
+          'id', 'started_at', 'finished_at', 'trigger', 'status',
+          'sources_checked', 'sources_succeeded', 'sources_failed',
+          'fetched_count', 'accepted_count', 'review_queued_count',
+          'rejected_count', 'deduplicated_count', 'errors', 'createdAt'
+        ])
+        && data.id is string && data.id == logId && data.id.size() <= 128
+        && data.started_at is string && data.started_at.size() <= 64
+        && data.finished_at is string && data.finished_at.size() <= 64
+        && data.trigger in ['scheduler', 'manual', 'cron', 'startup']
+        && data.status in ['completed', 'partial', 'failed']
+        && data.sources_checked is number && data.sources_checked >= 0
+        && data.sources_succeeded is number && data.sources_succeeded >= 0
+        && data.sources_failed is number && data.sources_failed >= 0
+        && data.fetched_count is number && data.fetched_count >= 0
+        && data.accepted_count is number && data.accepted_count >= 0
+        && data.review_queued_count is number && data.review_queued_count >= 0
+        && data.rejected_count is number && data.rejected_count >= 0
+        && data.deduplicated_count is number && data.deduplicated_count >= 0
+        && (!('errors' in data) || (data.errors is list && data.errors.size() <= 30))
+        && data.createdAt is timestamp;
+    }
+
     // ---------------------------------------------------------
     // 1. /users/{userId} — PII & RBAC Role Authority
     // ---------------------------------------------------------
@@ -1428,6 +1565,67 @@ service cloud.firestore {
       allow create: if isValidId(logId)
         && (isSuperAdmin() || isInstitutionAdmin() || isVerificationAdmin() || isEditor())
         && isValidAuditLog(incoming(), logId);
+
+      allow update, delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // 6. /intelligence_articles, /intelligence_sources, /intelligence_sync_logs
+    // ---------------------------------------------------------
+    match /intelligence_articles/{articleId} {
+      allow get: if isValidId(articleId) && (
+        existing().publication_status == 'published' || isSuperAdmin() || isEditor()
+      );
+      allow list: if resource.data.publication_status == 'published' || isSuperAdmin() || isEditor();
+
+      allow create: if isValidId(articleId)
+        && (isSuperAdmin() || isEditor())
+        && isValidIntelligenceArticle(incoming(), articleId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(articleId)
+        && (isSuperAdmin() || isEditor())
+        && isValidIntelligenceArticle(incoming(), articleId)
+        && incoming().id == existing().id
+        && incoming().article_url == existing().article_url
+        && incoming().deduplication_hash == existing().deduplication_hash
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'publication_status', 'relevance_status', 'category', 'is_featured',
+          'flag_reason', 'moderated_by', 'updated_at', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(articleId) && isSuperAdmin();
+    }
+
+    match /intelligence_sources/{sourceId} {
+      allow get: if isValidId(sourceId) && (isSuperAdmin() || isEditor());
+      allow list: if isSuperAdmin() || isEditor();
+
+      allow create: if isValidId(sourceId)
+        && (isSuperAdmin() || isEditor())
+        && isValidIntelligenceSource(incoming(), sourceId)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(sourceId)
+        && (isSuperAdmin() || isEditor())
+        && isValidIntelligenceSource(incoming(), sourceId)
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(sourceId) && isSuperAdmin();
+    }
+
+    match /intelligence_sync_logs/{logId} {
+      allow get: if isValidId(logId) && (isSuperAdmin() || isEditor());
+      allow list: if isSuperAdmin() || isEditor();
+
+      allow create: if isValidId(logId)
+        && (isSuperAdmin() || isEditor())
+        && isValidIntelligenceSyncLog(incoming(), logId)
+        && incoming().createdAt == request.time;
 
       allow update, delete: if false;
     }

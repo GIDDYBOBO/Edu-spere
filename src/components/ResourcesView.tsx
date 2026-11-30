@@ -113,6 +113,7 @@ export const ResourcesView: React.FC = () => {
   const [schoolFilterId, setSchoolFilterId] = useState<string>('all'); // 'all' | 'general' | inst.id
   const [levelFilter, setLevelFilter] = useState<string>('all');
   const [courseFilter, setCourseFilter] = useState<string>('all');
+  const [formatFilter, setFormatFilter] = useState<string>('all');
 
   const [metricsMap, setMetricsMap] = useState<Record<string, number>>({});
   const [sharedResources, setSharedResources] = useState<SharedResourceItem[]>([]);
@@ -255,6 +256,14 @@ export const ResourcesView: React.FC = () => {
         }
       }
 
+      if (formatFilter !== 'all') {
+        const cat = r.category.toLowerCase();
+        if (formatFilter === 'notes' && !cat.includes('note') && !cat.includes('handout')) return false;
+        if (formatFilter === 'past_questions' && !cat.includes('past') && !cat.includes('question') && !cat.includes('exam')) return false;
+        if (formatFilter === 'guides' && !cat.includes('guide') && !cat.includes('summary') && !cat.includes('syllabus')) return false;
+        if (formatFilter === 'books' && !cat.includes('book') && !cat.includes('text')) return false;
+      }
+
       if (search.trim()) {
         const q = search.toLowerCase();
         return (
@@ -269,7 +278,7 @@ export const ResourcesView: React.FC = () => {
       }
       return true;
     });
-  }, [sharedResources, schoolFilterId, levelFilter, courseFilter, search, publicInstitutions]);
+  }, [sharedResources, schoolFilterId, levelFilter, courseFilter, formatFilter, search, publicInstitutions]);
 
   const filteredRequests = useMemo(() => {
     return requests.filter((req) => {
@@ -299,6 +308,13 @@ export const ResourcesView: React.FC = () => {
     return INITIAL_RESOURCES.filter((r) => {
       if (schoolFilterId !== 'all' && schoolFilterId !== 'general') return false;
       if (!matchesLevelFilter(r.educationLevel, levelFilter)) return false;
+      if (formatFilter !== 'all') {
+        const cat = r.category.toLowerCase();
+        if (formatFilter === 'notes' && !cat.includes('note') && !cat.includes('handout')) return false;
+        if (formatFilter === 'past_questions' && !cat.includes('past') && !cat.includes('question')) return false;
+        if (formatFilter === 'guides' && !cat.includes('guide') && !cat.includes('curriculum') && !cat.includes('pack')) return false;
+        if (formatFilter === 'books' && !cat.includes('book') && !cat.includes('text')) return false;
+      }
       if (search.trim()) {
         const q = search.toLowerCase();
         return (
@@ -309,7 +325,7 @@ export const ResourcesView: React.FC = () => {
       }
       return true;
     });
-  }, [schoolFilterId, levelFilter, search]);
+  }, [schoolFilterId, levelFilter, formatFilter, search]);
 
   const openShareModal = () => {
     if (!isAuthenticated) {
@@ -723,6 +739,47 @@ export const ResourcesView: React.FC = () => {
               ))}
             </div>
           </div>
+          {/* Material Format Filter */}
+          <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto max-w-full">
+              {[
+                { id: 'all', label: 'All Materials' },
+                { id: 'past_questions', label: 'Past Questions' },
+                { id: 'notes', label: 'Lecture Notes' },
+                { id: 'guides', label: 'Study Guides' },
+                { id: 'books', label: 'Textbooks & PDFs' },
+              ].map((fmt) => (
+                <button
+                  key={fmt.id}
+                  type="button"
+                  onClick={() => setFormatFilter(fmt.id)}
+                  className={`px-3 py-1 rounded-md whitespace-nowrap font-semibold transition-colors ${
+                    formatFilter === fmt.id
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {fmt.label}
+                </button>
+              ))}
+            </div>
+
+            {(schoolFilterId !== 'all' || levelFilter !== 'all' || courseFilter !== 'all' || formatFilter !== 'all' || search.trim()) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSchoolFilterId('all');
+                  setLevelFilter('all');
+                  setCourseFilter('all');
+                  setFormatFilter('all');
+                  setSearch('');
+                }}
+                className="text-xs font-semibold text-teal-700 hover:underline"
+              >
+                Reset All Filters
+              </button>
+            )}
+          </div>
         </div>
 
         {subTab === 'materials' ? (
@@ -738,20 +795,6 @@ export const ResourcesView: React.FC = () => {
                     Segmented by institution, 100–500 Level+, and faculty/course. Share verified study notes (20+ chars) to earn +25 EDU automatically.
                   </p>
                 </div>
-                {(schoolFilterId !== 'all' || levelFilter !== 'all' || courseFilter !== 'all' || search.trim()) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSchoolFilterId('all');
-                      setLevelFilter('all');
-                      setCourseFilter('all');
-                      setSearch('');
-                    }}
-                    className="text-xs font-semibold text-teal-700 hover:underline"
-                  >
-                    Reset All Filters
-                  </button>
-                )}
               </div>
 
               {filteredShared.length === 0 ? (

@@ -660,6 +660,137 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "title", "subject", "educationLevel", "details", "bountyAmount", "requesterUid", "requesterName", "status", "createdAt", "updatedAt"]
+    },
+    "IntelligenceArticle": {
+      "title": "IntelligenceArticle",
+      "description": "Automated education news/announcement metadata collected from trusted RSS feeds, official bodies, and configured News APIs with strict education-only classification and publisher attribution.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 400 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "source_name": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "source_url": { "type": "string", "minLength": 4, "maxLength": 500 },
+        "article_url": { "type": "string", "minLength": 8, "maxLength": 800 },
+        "image_url": { "type": "string", "maxLength": 800 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Nigerian Education News",
+            "International Education News",
+            "University Updates",
+            "Polytechnic Updates",
+            "College of Education Updates",
+            "Primary and Secondary School Updates",
+            "JAMB and UTME",
+            "WAEC, NECO and NABTEB",
+            "Admissions and Matriculation",
+            "Scholarships and Grants",
+            "Student Opportunities",
+            "Education Policies and Reforms",
+            "School Fees and Academic Calendars",
+            "Accreditation and Approved Programmes",
+            "Examination Timetables and Results",
+            "School Closures and Resumption",
+            "Research and Academic Achievements",
+            "Educational Technology",
+            "Online Learning and Professional Development",
+            "International Scholarships and Study Opportunities"
+          ]
+        },
+        "country": { "type": "string", "maxLength": 80 },
+        "institution_id": { "type": "string", "maxLength": 128 },
+        "institution_name": { "type": "string", "maxLength": 200 },
+        "education_level": {
+          "type": "string",
+          "enum": ["All", "University", "Polytechnic", "College of Education", "Secondary & Primary", "Examination Body", "International"]
+        },
+        "source_type": {
+          "type": "string",
+          "enum": ["official_gov", "official_institution", "media", "international"]
+        },
+        "source_id": { "type": "string", "maxLength": 128 },
+        "published_at": { "type": "string", "maxLength": 64 },
+        "retrieved_at": { "type": "string", "maxLength": 64 },
+        "created_at": { "type": "string", "maxLength": 64 },
+        "updated_at": { "type": "string", "maxLength": 64 },
+        "is_official": { "type": "boolean" },
+        "relevance_status": { "type": "string", "enum": ["relevant", "uncertain", "rejected"] },
+        "relevance_score": { "type": "number" },
+        "relevance_reason": { "type": "string", "maxLength": 400 },
+        "publication_status": { "type": "string", "enum": ["published", "pending_review", "rejected", "unpublished", "flagged"] },
+        "external_article_id": { "type": "string", "maxLength": 400 },
+        "deduplication_hash": { "type": "string", "maxLength": 128 },
+        "is_featured": { "type": "boolean" },
+        "flag_reason": { "type": "string", "maxLength": 400 },
+        "moderated_by": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "title", "description", "source_name", "source_url", "article_url",
+        "category", "country", "education_level", "source_type", "source_id",
+        "published_at", "retrieved_at", "created_at", "updated_at", "is_official",
+        "relevance_status", "relevance_score", "relevance_reason", "publication_status",
+        "external_article_id", "deduplication_hash", "createdAt", "updatedAt"
+      ]
+    },
+    "IntelligenceSource": {
+      "title": "IntelligenceSource",
+      "description": "Configured education news source (official body registry, RSS/Atom feed, or News API adapter) without secrets.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 200 },
+        "source_kind": { "type": "string", "enum": ["official_gov", "official_institution", "media", "international"] },
+        "integration_type": { "type": "string", "enum": ["rss", "atom", "news_api", "pending_official"] },
+        "website_url": { "type": "string", "maxLength": 500 },
+        "feed_url": { "type": "string", "maxLength": 500 },
+        "country": { "type": "string", "maxLength": 80 },
+        "default_category": { "type": "string", "maxLength": 120 },
+        "education_level": { "type": "string", "maxLength": 80 },
+        "is_official_source": { "type": "boolean" },
+        "verified_origin": { "type": "boolean" },
+        "enabled": { "type": "boolean" },
+        "status_note": { "type": "string", "maxLength": 600 },
+        "health_status": { "type": "string", "enum": ["healthy", "degraded", "disabled", "unconfigured"] },
+        "articles_imported_count": { "type": "number" },
+        "consecutive_failures": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "name", "source_kind", "integration_type", "website_url", "country",
+        "default_category", "education_level", "is_official_source", "verified_origin",
+        "enabled", "status_note", "health_status", "articles_imported_count",
+        "consecutive_failures", "updatedAt"
+      ]
+    },
+    "IntelligenceSyncLog": {
+      "title": "IntelligenceSyncLog",
+      "description": "Immutable backend synchronisation execution summary log for Education Intelligence Centre.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "started_at": { "type": "string", "maxLength": 64 },
+        "finished_at": { "type": "string", "maxLength": 64 },
+        "trigger": { "type": "string", "enum": ["scheduler", "manual", "cron", "startup"] },
+        "status": { "type": "string", "enum": ["completed", "partial", "failed"] },
+        "sources_checked": { "type": "number" },
+        "sources_succeeded": { "type": "number" },
+        "sources_failed": { "type": "number" },
+        "fetched_count": { "type": "number" },
+        "accepted_count": { "type": "number" },
+        "review_queued_count": { "type": "number" },
+        "rejected_count": { "type": "number" },
+        "deduplicated_count": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "started_at", "finished_at", "trigger", "status",
+        "sources_checked", "sources_succeeded", "sources_failed",
+        "fetched_count", "accepted_count", "review_queued_count",
+        "rejected_count", "deduplicated_count", "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -746,6 +877,19 @@
     "/audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Immutable administrative audit logs."
+    },
+    "/intelligence_articles/{articleId}": {
+      "schema": { "$ref": "#/entities/IntelligenceArticle" },
+      "description": "Automated Education Intelligence Centre articles with strict education filtering, deduplication, and publisher attribution."
+    },
+    "/intelligence_sources/{sourceId}": {
+      "schema": { "$ref": "#/entities/IntelligenceSource" },
+      "description": "Configured official, RSS/Atom, and API education news sources and health tracking."
+    },
+    "/intelligence_sync_logs/{logId}": {
+      "schema": { "$ref": "#/entities/IntelligenceSyncLog" },
+      "description": "Immutable Education Intelligence background sync logs."
     }
   }
 }
+

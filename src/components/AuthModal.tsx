@@ -8,6 +8,7 @@ export const AuthModal: React.FC = () => {
     setIsAuthModalOpen,
     isAuthenticated,
     currentUser,
+    currentTab,
     signInWithGoogle,
     logoutUser,
     setCurrentTab,
@@ -25,6 +26,9 @@ export const AuthModal: React.FC = () => {
     setSubmitting(false);
     if (ok) {
       setIsAuthModalOpen(false);
+      if (currentTab !== 'admin') {
+        setCurrentTab('dashboard');
+      }
     } else {
       setErrorMsg('Google sign-in could not be completed. Please allow popups for this site and select a valid Google account.');
     }
@@ -73,12 +77,12 @@ export const AuthModal: React.FC = () => {
               <button
                 onClick={() => {
                   setIsAuthModalOpen(false);
-                  setCurrentTab('profile');
+                  setCurrentTab('dashboard');
                 }}
                 className="flex-1 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-semibold flex items-center justify-center gap-1.5 transition-colors"
               >
                 <User className="w-3.5 h-3.5 text-teal-400" />
-                <span>Edit My Profile</span>
+                <span>Student Dashboard</span>
                 <ArrowRight className="w-3 h-3" />
               </button>
               <button

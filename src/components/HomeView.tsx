@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { NIGERIAN_STATES } from '../data/nigerianStates';
 import { MEDIA_ASSETS, resolveImageUrl } from '../lib/media';
+import { fetchPublicIntelligenceArticles } from '../services/intelligenceService';
+import type { IntelligenceArticle } from '../types';
 import {
   Search,
   School,
@@ -49,6 +51,24 @@ export const HomeView: React.FC = () => {
     setFilterLevel(level);
     setCurrentTab('schools');
   };
+
+  const [liveIntelligence, setLiveIntelligence] = useState<IntelligenceArticle[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetchPublicIntelligenceArticles({ limit: 3 })
+      .then((res) => {
+        if (active && res.articles.length > 0) {
+          setLiveIntelligence(res.articles.slice(0, 3));
+        }
+      })
+      .catch(() => {
+        // Silent graceful fallback to static editorial news below
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const watchlistedInstitutions = publicInstitutions.filter((i) => watchlist.includes(i.id));
   const featuredInstitutions = publicInstitutions.slice(0, 3);
@@ -266,13 +286,114 @@ export const HomeView: React.FC = () => {
                 className="inline-flex items-center gap-2 px-5 py-2.5 bg-teal-600 hover:bg-teal-500 text-white text-xs sm:text-sm font-semibold rounded-lg shadow-lg transition-colors"
               >
                 <Sparkles className="w-4 h-4" />
-                <span>Launch AI Career & University Guide</span>
+                <span>Launch AI Career &amp; University Guide</span>
                 <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Quick Ecosystem Launch Strip (Learn · Connect · Grow · Earn) */}
+            <div className="mt-8 grid grid-cols-2 lg:grid-cols-4 gap-3 text-left">
+              <button
+                type="button"
+                onClick={() => setCurrentTab('schools')}
+                className="group bg-slate-950/75 hover:bg-slate-900 border border-slate-700/80 hover:border-teal-500/80 rounded-xl p-3.5 transition-colors flex items-start gap-3"
+              >
+                <div className="w-9 h-9 rounded-lg bg-teal-950 border border-teal-800 text-teal-400 flex items-center justify-center shrink-0">
+                  <School className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-white group-hover:text-teal-300 transition-colors">
+                    Find Schools
+                  </div>
+                  <div className="text-[11px] text-slate-400 truncate">
+                    Cut-offs &amp; verified directory
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCurrentTab('academy')}
+                className="group bg-slate-950/75 hover:bg-slate-900 border border-slate-700/80 hover:border-teal-500/80 rounded-xl p-3.5 transition-colors flex items-start gap-3"
+              >
+                <div className="w-9 h-9 rounded-lg bg-teal-950 border border-teal-800 text-teal-400 flex items-center justify-center shrink-0">
+                  <GraduationCap className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-white group-hover:text-teal-300 transition-colors">
+                    Courses &amp; Quizzes
+                  </div>
+                  <div className="text-[11px] text-slate-400 truncate">
+                    Learn skills &amp; get certified
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCurrentTab('resources')}
+                className="group bg-slate-950/75 hover:bg-slate-900 border border-slate-700/80 hover:border-teal-500/80 rounded-xl p-3.5 transition-colors flex items-start gap-3"
+              >
+                <div className="w-9 h-9 rounded-lg bg-teal-950 border border-teal-800 text-teal-400 flex items-center justify-center shrink-0">
+                  <BookOpen className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-white group-hover:text-teal-300 transition-colors">
+                    Study Materials
+                  </div>
+                  <div className="text-[11px] text-slate-400 truncate">
+                    100L–500L notes &amp; past papers
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCurrentTab('community')}
+                className="group bg-slate-950/75 hover:bg-slate-900 border border-slate-700/80 hover:border-teal-500/80 rounded-xl p-3.5 transition-colors flex items-start gap-3"
+              >
+                <div className="w-9 h-9 rounded-lg bg-teal-950 border border-teal-800 text-teal-400 flex items-center justify-center shrink-0">
+                  <Users className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-white group-hover:text-teal-300 transition-colors">
+                    Community &amp; EDU
+                  </div>
+                  <div className="text-[11px] text-slate-400 truncate">
+                    Ask, solve &amp; earn tokens
+                  </div>
+                </div>
               </button>
             </div>
           </div>
         </div>
       </section>
+
+      {/* SIGNED-IN STUDENT WORKSPACE BANNER (When Watchlist is empty) */}
+      {isAuthenticated && watchlistedInstitutions.length === 0 && (
+        <section className="bg-slate-900 text-white border border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-xs font-semibold uppercase tracking-wider text-teal-400">
+              Signed in as {currentUser.fullName}
+            </div>
+            <h2 className="text-lg font-bold text-white">
+              Open your Student Dashboard
+            </h2>
+            <p className="text-xs text-slate-300">
+              View your courses, quiz progress, EDU token balance, certificates, and saved schools in one place.
+            </p>
+          </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              onClick={() => setCurrentTab('dashboard')}
+              className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <span>Go to Dashboard</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* PERSONALIZED WATCHLIST HOME SPOTLIGHT (Only when signed in AND watchlist has items) */}
       {isAuthenticated && watchlistedInstitutions.length > 0 && (
@@ -293,8 +414,14 @@ export const HomeView: React.FC = () => {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button
-                  onClick={() => setWatchlistDrawerOpen(true)}
+                  onClick={() => setCurrentTab('dashboard')}
                   className="px-3.5 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold"
+                >
+                  Student Dashboard
+                </button>
+                <button
+                  onClick={() => setWatchlistDrawerOpen(true)}
+                  className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs font-semibold"
                 >
                   Manage Watchlist
                 </button>
@@ -644,54 +771,103 @@ export const HomeView: React.FC = () => {
             </div>
 
             <div className="space-y-4">
-              {featuredNews.map((article) => (
-                <div
-                  key={article.id}
-                  onClick={() => setCurrentTab('news')}
-                  className="bg-white border border-slate-200 rounded-xl p-4 hover:border-slate-300 hover:shadow-sm transition-all cursor-pointer flex flex-col sm:flex-row gap-4 items-start"
-                >
-                  {article.imageUrl && (
-                    <img
-                      src={resolveImageUrl(article.imageUrl, MEDIA_ASSETS.campusBuilding)}
-                      alt={article.title}
-                      className="w-full sm:w-36 h-28 object-cover rounded-lg shrink-0"
-                      referrerPolicy="no-referrer"
-                      onError={(e) => {
-                        if (e.currentTarget.src !== MEDIA_ASSETS.campusBuilding) {
-                          e.currentTarget.src = MEDIA_ASSETS.campusBuilding;
-                        }
-                      }}
-                    />
-                  )}
-                  <div className="flex-1 min-w-0 space-y-1.5">
-                    {/* Zero-Pill Unboxed Metadata */}
-                    <div className="flex items-center flex-wrap gap-2 text-xs text-slate-500">
-                      <span className="font-medium text-teal-700">{article.category}</span>
-                      <span aria-hidden="true">·</span>
-                      {article.institutionName && (
-                        <>
-                          <span>{article.institutionName}</span>
+              {liveIntelligence.length > 0
+                ? liveIntelligence.map((art) => (
+                    <div
+                      key={art.id}
+                      onClick={() => setCurrentTab('news')}
+                      className="bg-white border border-slate-200 rounded-xl p-4 hover:border-slate-300 hover:shadow-sm transition-all cursor-pointer flex flex-col sm:flex-row gap-4 items-start"
+                    >
+                      <img
+                        src={resolveImageUrl(
+                          art.image_url || MEDIA_ASSETS.campusBuilding,
+                          MEDIA_ASSETS.campusBuilding
+                        )}
+                        alt={art.title}
+                        className="w-full sm:w-36 h-28 object-cover rounded-lg shrink-0"
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          if (e.currentTarget.src !== MEDIA_ASSETS.campusBuilding) {
+                            e.currentTarget.src = MEDIA_ASSETS.campusBuilding;
+                          }
+                        }}
+                      />
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        <div className="flex items-center flex-wrap gap-2 text-xs text-slate-500">
+                          <span className="font-medium text-teal-700">{art.category}</span>
                           <span aria-hidden="true">·</span>
-                        </>
+                          <span className={art.is_official ? 'font-semibold text-emerald-700' : 'text-slate-700 font-medium'}>
+                            {art.source_name}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums">
+                            {art.published_at.slice(0, 10)}
+                          </span>
+                        </div>
+                        <h3 className="text-sm sm:text-base font-semibold text-slate-900 hover:text-teal-700 transition-colors leading-snug">
+                          {art.title}
+                        </h3>
+                        <p className="text-xs text-slate-600 line-clamp-2">{art.description}</p>
+                        <div className="pt-1 text-xs font-medium text-teal-700 flex items-center gap-1">
+                          <span>Open Intelligence Centre</span>
+                          <ArrowRight className="w-3 h-3" />
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                : featuredNews.map((article) => (
+                    <div
+                      key={article.id}
+                      onClick={() => setCurrentTab('news')}
+                      className="bg-white border border-slate-200 rounded-xl p-4 hover:border-slate-300 hover:shadow-sm transition-all cursor-pointer flex flex-col sm:flex-row gap-4 items-start"
+                    >
+                      {article.imageUrl && (
+                        <img
+                          src={resolveImageUrl(article.imageUrl, MEDIA_ASSETS.campusBuilding)}
+                          alt={article.title}
+                          className="w-full sm:w-36 h-28 object-cover rounded-lg shrink-0"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            if (e.currentTarget.src !== MEDIA_ASSETS.campusBuilding) {
+                              e.currentTarget.src = MEDIA_ASSETS.campusBuilding;
+                            }
+                          }}
+                        />
                       )}
-                      <span>{article.readTime}</span>
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        <div className="flex items-center flex-wrap gap-2 text-xs text-slate-500">
+                          <span className="font-medium text-teal-700">{article.category}</span>
+                          <span aria-hidden="true">·</span>
+                          {article.publishedAt && (
+                            <>
+                              <span className="font-mono tabular-nums">{article.publishedAt}</span>
+                              <span aria-hidden="true">·</span>
+                            </>
+                          )}
+                          {article.institutionName && (
+                            <>
+                              <span>{article.institutionName}</span>
+                              <span aria-hidden="true">·</span>
+                            </>
+                          )}
+                          <span>{article.readTime}</span>
+                        </div>
+
+                        <h3 className="text-sm sm:text-base font-semibold text-slate-900 hover:text-teal-700 transition-colors leading-snug">
+                          {article.title}
+                        </h3>
+
+                        <p className="text-xs text-slate-600 line-clamp-2">
+                          {article.summary}
+                        </p>
+
+                        <div className="pt-1 text-xs font-medium text-teal-700 flex items-center gap-1">
+                          <span>Read Full Report</span>
+                          <ArrowRight className="w-3 h-3" />
+                        </div>
+                      </div>
                     </div>
-
-                    <h3 className="text-sm sm:text-base font-semibold text-slate-900 hover:text-teal-700 transition-colors leading-snug">
-                      {article.title}
-                    </h3>
-
-                    <p className="text-xs text-slate-600 line-clamp-2">
-                      {article.summary}
-                    </p>
-
-                    <div className="pt-1 text-xs font-medium text-teal-700 flex items-center gap-1">
-                      <span>Read Full Report</span>
-                      <ArrowRight className="w-3 h-3" />
-                    </div>
-                  </div>
-                </div>
-              ))}
+                  ))}
             </div>
           </div>
 

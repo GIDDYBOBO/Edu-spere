@@ -18,6 +18,7 @@ import {
   reviewInstitutionChangeProposal,
 } from '../services/firestoreInstitutionService';
 import { resolveImageUrl } from '../lib/media';
+import { AdminIntelligenceTab } from './AdminIntelligenceTab';
 import {
   Institution,
   InstitutionCategory,
@@ -66,6 +67,7 @@ type AdminTab =
   | 'academics'
   | 'admissions'
   | 'news'
+  | 'intelligence'
   | 'scholarships'
   | 'reports'
   | 'users'
@@ -195,6 +197,7 @@ export const AdminDashboard: React.FC = () => {
     { id: 'academics', label: 'Faculties & Courses', allowed: isSuperAdmin },
     { id: 'admissions', label: 'Admission Cut-offs', allowed: isSuperAdmin },
     { id: 'news', label: `Education News (${news.length})`, allowed: isSuperAdmin || isEditor },
+    { id: 'intelligence', label: 'Education Intelligence', allowed: isSuperAdmin || isEditor },
     { id: 'scholarships', label: `Scholarships (${scholarships.length})`, allowed: isSuperAdmin || isEditor },
     { id: 'reports', label: `Data Reports (${pendingReportsCount} open)`, allowed: isSuperAdmin || isEditor },
     { id: 'users', label: 'User Roles & RBAC', allowed: isSuperAdmin },
@@ -1867,6 +1870,11 @@ export const AdminDashboard: React.FC = () => {
               ))}
             </div>
           </div>
+        )}
+
+        {/* TAB 5B: AUTOMATED EDUCATION INTELLIGENCE CENTRE */}
+        {effectiveTab === 'intelligence' && (isSuperAdmin || isEditor) && (
+          <AdminIntelligenceTab showToast={showToast} />
         )}
 
         {/* TAB 6: SCHOLARSHIPS MANAGEMENT */}

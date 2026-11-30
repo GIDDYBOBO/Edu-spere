@@ -13,7 +13,7 @@ import {
   serverTimestamp,
   Timestamp,
 } from 'firebase/firestore';
-import { db, OperationType, handleFirestoreError } from '../lib/firebase';
+import { db, isFirebaseConfigured, OperationType, handleFirestoreError } from '../lib/firebase';
 import {
   CourseCertificate,
   CourseEnrollment,
@@ -61,6 +61,15 @@ function makeVerificationCode(prefix: string): string {
 }
 
 export async function ensureEduWalletExists(uid: string): Promise<EduWallet> {
+  if (!isFirebaseConfigured || !db) {
+    return {
+      uid,
+      balance: 0,
+      totalEarned: 0,
+      totalSpent: 0,
+      updatedAt: new Date().toISOString(),
+    };
+  }
   const walletRef = doc(db, 'edu_wallets', uid);
   try {
     const snap = await getDoc(walletRef);
@@ -99,6 +108,7 @@ export function subscribeEduWallet(
   uid: string,
   onChange: (wallet: EduWallet) => void
 ): () => void {
+  if (!isFirebaseConfigured || !db) return () => {};
   const walletRef = doc(db, 'edu_wallets', uid);
   return onSnapshot(
     walletRef,
@@ -133,6 +143,7 @@ export function subscribeEduLedger(
   uid: string,
   onChange: (items: EduLedgerTransaction[]) => void
 ): () => void {
+  if (!isFirebaseConfigured || !db) return () => {};
   const q = query(
     collection(db, 'edu_token_ledger'),
     where('uid', '==', uid),
@@ -167,6 +178,7 @@ export function subscribeUserEnrollments(
   uid: string,
   onChange: (items: CourseEnrollment[]) => void
 ): () => void {
+  if (!isFirebaseConfigured || !db) return () => {};
   const q = query(collection(db, 'course_enrollments'), where('uid', '==', uid), limit(30));
   return onSnapshot(
     q,
@@ -196,6 +208,7 @@ export function subscribeUserCertificates(
   uid: string,
   onChange: (items: CourseCertificate[]) => void
 ): () => void {
+  if (!isFirebaseConfigured || !db) return () => {};
   const q = query(collection(db, 'certificates'), where('uid', '==', uid), limit(30));
   return onSnapshot(
     q,
@@ -228,6 +241,7 @@ export function subscribeUserQuizAttempts(
   uid: string,
   onChange: (items: QuizAttemptRecord[]) => void
 ): () => void {
+  if (!isFirebaseConfigured || !db) return () => {};
   const q = query(collection(db, 'quiz_attempts'), where('uid', '==', uid), limit(30));
   return onSnapshot(
     q,
@@ -257,6 +271,7 @@ export function subscribeUserRedemptions(
   uid: string,
   onChange: (items: RewardRedemption[]) => void
 ): () => void {
+  if (!isFirebaseConfigured || !db) return () => {};
   const q = query(
     collection(db, 'reward_redemptions'),
     where('uid', '==', uid),
@@ -662,6 +677,7 @@ export async function redeemRewardInFirestore(
 export function subscribeResourceRequests(
   onChange: (items: ResourceBountyRequest[]) => void
 ): () => void {
+  if (!isFirebaseConfigured || !db) return () => {};
   const q = query(
     collection(db, 'resource_requests'),
     orderBy('createdAt', 'desc'),

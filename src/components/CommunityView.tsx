@@ -85,6 +85,7 @@ export const CommunityView: React.FC = () => {
   // General Forum vs Community Filter State
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [communityFilterId, setCommunityFilterId] = useState<string>('all'); // 'all' | 'general_only' | comm.id
+  const [sortMode, setSortMode] = useState<'latest' | 'trending' | 'most_replies' | 'bounties'>('latest');
   const [search, setSearch] = useState('');
 
   // Communities Directory Filters
@@ -319,10 +320,13 @@ export const CommunityView: React.FC = () => {
   };
 
   const filteredPosts = useMemo(() => {
-    return posts.filter((p) => {
+    const matched = posts.filter((p) => {
       if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
       if (communityFilterId === 'general_only' && p.communityId) return false;
       if (communityFilterId !== 'all' && communityFilterId !== 'general_only' && p.communityId !== communityFilterId) {
+        return false;
+      }
+      if (sortMode === 'bounties' && !(p.bountyAmount && p.bountyAmount > 0 && p.bountyStatus === 'open')) {
         return false;
       }
       if (search.trim()) {
@@ -337,7 +341,18 @@ export const CommunityView: React.FC = () => {
       }
       return true;
     });
-  }, [posts, categoryFilter, communityFilterId, search]);
+
+    if (sortMode === 'trending') {
+      return [...matched].sort((a, b) => (b.upvoterUids.length || 0) - (a.upvoterUids.length || 0));
+    }
+    if (sortMode === 'most_replies') {
+      return [...matched].sort((a, b) => (b.repliesCount || 0) - (a.repliesCount || 0));
+    }
+    if (sortMode === 'bounties') {
+      return [...matched].sort((a, b) => (b.bountyAmount || 0) - (a.bountyAmount || 0));
+    }
+    return matched;
+  }, [posts, categoryFilter, communityFilterId, sortMode, search]);
 
   const filteredCommunities = useMemo(() => {
     return communities.filter((comm) => {
@@ -510,6 +525,33 @@ export const CommunityView: React.FC = () => {
                     />
                   </div>
                 </div>
+              </div>
+
+              <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                  {[
+                    { id: 'latest', label: 'Latest' },
+                    { id: 'trending', label: 'Trending' },
+                    { id: 'most_replies', label: 'Most Replies' },
+                    { id: 'bounties', label: 'Open EDU Bounties' },
+                  ].map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setSortMode(s.id as typeof sortMode)}
+                      className={`px-3 py-1 rounded-md font-semibold transition-colors ${
+                        sortMode === s.id
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                  Showing {filteredPosts.length} discussion{filteredPosts.length === 1 ? '' : 's'}
+                </span>
               </div>
             </div>
 
