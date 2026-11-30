@@ -5,14 +5,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
-import { intelligenceEngine } from './server/intelligenceEngine.js';
-import { requireIntelligenceAdmin } from './server/intelligenceAuth.js';
+import { intelligenceEngine } from './server/intelligenceEngine.ts';
+import { requireIntelligenceAdmin } from './server/intelligenceAuth.ts';
 import type {
   EducationIntelligenceCategory,
   IntelligenceArticle,
   IntelligencePublicationStatus,
   IntelligenceSourceKind,
-} from './server/intelligenceTypes.js';
+} from './server/intelligenceTypes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

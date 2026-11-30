@@ -1,7 +1,7 @@
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import { XMLParser } from 'fast-xml-parser';
-import type { IntelligenceSource, RawFetchedArticle } from './intelligenceTypes.js';
+import type { IntelligenceSource, RawFetchedArticle } from './intelligenceTypes.ts';
 
 const USER_AGENT = 'EduSphereNigeria/1.0 (+https://edusphere.ng; EducationIntelligenceBot)';
 const FETCH_TIMEOUT_MS = 9500;

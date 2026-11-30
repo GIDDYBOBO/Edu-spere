@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, Type } from '@google/genai';
@@ -12,19 +13,19 @@ import {
   type IntelligenceSyncError,
   type IntelligenceSyncLog,
   type RawFetchedArticle,
-} from './intelligenceTypes.js';
+} from './intelligenceTypes.ts';
 import {
   canonicalizeArticleUrl,
   classifyArticleDeterministic,
   computeArticleDocId,
   computeDeduplicationHash,
   computeTitleFingerprint,
-} from './intelligenceClassifier.js';
+} from './intelligenceClassifier.ts';
 import {
   fetchRssOrAtomSource,
   NEWS_API_PROVIDERS,
   validateSafeExternalUrl,
-} from './intelligenceProviders.js';
+} from './intelligenceProviders.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -444,7 +445,7 @@ async function classifyUncertainWithGemini(
 }
 
 export class EducationIntelligenceEngine {
-  private readonly storePath: string;
+  private storePath: string;
   private store: IntelligenceStoreData;
   private activeSyncPromise: Promise<IntelligenceSyncLog> | null = null;
   private schedulerHandle: ReturnType<typeof setInterval> | null = null;
@@ -509,13 +510,23 @@ export class EducationIntelligenceEngine {
   }
 
   private saveStore(data: IntelligenceStoreData = this.store): void {
-    const dir = path.dirname(this.storePath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+    try {
+      const dir = path.dirname(this.storePath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      const tmpPath = `${this.storePath}.tmp-${process.pid}`;
+      fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf-8');
+      fs.renameSync(tmpPath, this.storePath);
+    } catch {
+      const fallbackPath = path.join(os.tmpdir(), 'edusphere-education-intelligence.json');
+      try {
+        this.storePath = fallbackPath;
+        fs.writeFileSync(fallbackPath, JSON.stringify(data, null, 2), 'utf-8');
+      } catch {
+        // Keep in-memory state active if filesystem is non-writable
+      }
     }
-    const tmpPath = `${this.storePath}.tmp-${process.pid}`;
-    fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf-8');
-    fs.renameSync(tmpPath, this.storePath);
   }
 
   public startScheduler(runInitialStartupSync = true): void {

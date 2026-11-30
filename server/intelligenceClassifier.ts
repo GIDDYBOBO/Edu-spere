@@ -6,7 +6,7 @@ import type {
   IntelligenceRelevanceStatus,
   IntelligenceSource,
   RawFetchedArticle,
-} from './intelligenceTypes.js';
+} from './intelligenceTypes.ts';
 
 export interface ClassificationOutcome {
   relevance_status: IntelligenceRelevanceStatus;
