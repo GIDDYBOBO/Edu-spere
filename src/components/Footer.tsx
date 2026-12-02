@@ -251,7 +251,7 @@ export const Footer: React.FC = () => {
                   }}
                   className="hover:text-white transition-colors text-left text-teal-400 font-medium"
                 >
-                  School Registrar Access Desk
+                  Submit School Update Form
                 </button>
               </li>
               <li>

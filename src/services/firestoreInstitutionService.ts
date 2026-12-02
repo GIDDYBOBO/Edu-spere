@@ -1828,6 +1828,26 @@ export async function reviewRegistrarAccessRequest(
   }
 }
 
+export const NEW_INSTITUTION_SUBMISSION_ID = 'new-institution-submission';
+
+export interface SubmitSchoolUpdateOptions {
+  officialTitle?: string;
+  officialEmail?: string;
+  officialPhone?: string;
+  domainMatched?: boolean;
+  isNewInstitution?: boolean;
+  verificationImageData?: string;
+  newInstitutionMeta?: {
+    state?: string;
+    level?: string;
+    ownership?: string;
+    accreditationBody?: string;
+    city?: string;
+    lga?: string;
+    acronym?: string;
+  };
+}
+
 function mapChangeProposalDoc(id: string, data: Record<string, any>): InstitutionChangeProposal {
   return {
     id: data.id || id,
@@ -1836,6 +1856,13 @@ function mapChangeProposalDoc(id: string, data: Record<string, any>): Institutio
     proposerUid: data.proposerUid || '',
     proposerName: data.proposerName || '',
     proposerEmail: data.proposerEmail || '',
+    officialTitle: data.officialTitle || undefined,
+    officialEmail: data.officialEmail || undefined,
+    officialPhone: data.officialPhone || undefined,
+    domainMatched: data.domainMatched !== undefined ? Boolean(data.domainMatched) : undefined,
+    isNewInstitution: data.isNewInstitution !== undefined ? Boolean(data.isNewInstitution) : undefined,
+    verificationImageData: data.verificationImageData || undefined,
+    newInstitutionMeta: data.newInstitutionMeta || undefined,
     summary: data.summary || '',
     proposedUpdates: data.proposedUpdates || {},
     status: data.status || 'pending',
@@ -1848,13 +1875,13 @@ function mapChangeProposalDoc(id: string, data: Record<string, any>): Institutio
 }
 
 export async function submitInstitutionChangeProposal(
-  institution: Institution,
+  institution: Pick<Institution, 'id' | 'name'>,
   summary: string,
   proposedUpdates: Partial<Institution>,
-  actor: UserProfile
+  actor: UserProfile,
+  options?: SubmitSchoolUpdateOptions
 ): Promise<InstitutionChangeProposal> {
   const propRef = doc(collection(db, 'institution_change_proposals'));
-  const logRef = doc(collection(db, 'audit_logs'));
 
   const allowedUpdates: Record<string, any> = stripUndefinedDeep({
     description: clampStr(proposedUpdates.description, 5000),
@@ -1877,35 +1904,47 @@ export async function submitInstitutionChangeProposal(
       : undefined,
   });
 
-  const rawDoc = {
+  const cleanMeta = options?.newInstitutionMeta
+    ? stripUndefinedDeep({
+        state: clampStr(options.newInstitutionMeta.state, 64),
+        level: clampStr(options.newInstitutionMeta.level, 64),
+        ownership: clampStr(options.newInstitutionMeta.ownership, 64),
+        accreditationBody: clampStr(options.newInstitutionMeta.accreditationBody, 160),
+        city: clampStr(options.newInstitutionMeta.city, 80),
+        lga: clampStr(options.newInstitutionMeta.lga, 80),
+        acronym: clampStr(options.newInstitutionMeta.acronym, 32),
+      })
+    : undefined;
+
+  const isNewInst = Boolean(
+    options?.isNewInstitution || institution.id === NEW_INSTITUTION_SUBMISSION_ID
+  );
+
+  const rawDoc = stripUndefinedDeep({
     id: propRef.id,
-    institutionId: institution.id,
-    institutionName: institution.name.slice(0, 200),
+    institutionId: (isNewInst ? NEW_INSTITUTION_SUBMISSION_ID : institution.id).slice(0, 128),
+    institutionName: institution.name.trim().slice(0, 200),
     proposerUid: actor.id.slice(0, 128),
-    proposerName: (actor.fullName || 'Registrar').slice(0, 120),
+    proposerName: (actor.fullName || 'Institutional Representative').slice(0, 120),
     proposerEmail: (actor.email || '').slice(0, 180),
+    officialTitle: clampStr(options?.officialTitle, 120),
+    officialEmail: clampStr(options?.officialEmail, 180),
+    officialPhone: clampStr(options?.officialPhone, 64),
+    domainMatched: options?.domainMatched,
+    isNewInstitution: isNewInst || undefined,
+    verificationImageData: options?.verificationImageData
+      ? options.verificationImageData.slice(0, 150000)
+      : undefined,
+    newInstitutionMeta: cleanMeta && Object.keys(cleanMeta).length > 0 ? cleanMeta : undefined,
     summary: summary.trim().slice(0, 600),
     proposedUpdates: allowedUpdates,
     status: 'pending' as const,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
-  };
+  });
 
   try {
-    const batch = writeBatch(db);
-    batch.set(propRef, rawDoc);
-    batch.set(
-      logRef,
-      buildAuditEntry(
-        logRef.id,
-        actor,
-        'INSTITUTION_UPDATE_PROPOSED',
-        'InstitutionChangeProposal',
-        propRef.id,
-        `Scoped registrar submitted proposed updates for "${institution.name}": ${rawDoc.summary}`
-      )
-    );
-    await batch.commit();
+    await setDoc(propRef, rawDoc);
     const saved = await getDoc(propRef);
     return mapChangeProposalDoc(saved.id, saved.data() || rawDoc);
   } catch (err) {
@@ -1949,12 +1988,16 @@ export async function reviewInstitutionChangeProposal(
   actor: UserProfile
 ): Promise<void> {
   const propRef = doc(db, 'institution_change_proposals', proposal.id);
-  const instRef = doc(db, 'institutions', proposal.institutionId);
+  const isExistingTarget =
+    !proposal.isNewInstitution && proposal.institutionId !== NEW_INSTITUTION_SUBMISSION_ID;
+  const instRef = isExistingTarget
+    ? doc(db, 'institutions', proposal.institutionId)
+    : null;
   const logRef = doc(collection(db, 'audit_logs'));
   const todayDate = new Date().toISOString().split('T')[0];
 
   try {
-    if (decision === 'approved' && baselineInstitution) {
+    if (decision === 'approved' && isExistingTarget && baselineInstitution) {
       await ensureBaselineInstitutionInFirestore(baselineInstitution, actor);
     }
 
@@ -1970,7 +2013,7 @@ export async function reviewInstitutionChangeProposal(
       })
     );
 
-    if (decision === 'approved') {
+    if (decision === 'approved' && instRef) {
       const updates: Record<string, any> = stripUndefinedDeep({
         ...proposal.proposedUpdates,
         updatedBy: actor.id.slice(0, 128),
@@ -1989,7 +2032,7 @@ export async function reviewInstitutionChangeProposal(
         `PROPOSAL_${decision.toUpperCase()}`,
         'Institution',
         proposal.institutionId,
-        `${decision.toUpperCase()} registrar change proposal for "${proposal.institutionName}" (${proposal.summary}).`
+        `${decision.toUpperCase()} submitted school update form for "${proposal.institutionName}" (${proposal.summary}).`
       )
     );
     await batch.commit();
@@ -2006,8 +2049,9 @@ export function subscribeResourceMetrics(
   onChange: (counts: Record<string, number>) => void
 ): () => void {
   if (!isFirebaseConfigured || !db) return () => {};
+  const q = query(collection(db, 'resource_metrics'), limit(100));
   return onSnapshot(
-    collection(db, 'resource_metrics'),
+    q,
     (snap) => {
       const counts: Record<string, number> = {};
       snap.forEach((d) => {
@@ -2520,21 +2564,27 @@ export async function toggleUpvoteCommunityPostInFirestore(
 export async function fetchRepliesForPost(postId: string): Promise<CommunityReply[]> {
   try {
     const snap = await getDocs(
-      query(collection(db, 'community_posts', postId, 'replies'), orderBy('createdAt', 'asc'), limit(100))
+      query(
+        collection(db, 'community_posts', postId, 'replies'),
+        where('postId', '==', postId),
+        limit(100)
+      )
     );
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: data.id || d.id,
-        postId: data.postId || postId,
-        body: data.body || '',
-        authorUid: data.authorUid || '',
-        authorName: data.authorName || 'Student',
-        authorRole: data.authorRole || 'student',
-        authorSchool: data.authorSchool || undefined,
-        createdAt: tsToIso(data.createdAt),
-      };
-    });
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          id: data.id || d.id,
+          postId: data.postId || postId,
+          body: data.body || '',
+          authorUid: data.authorUid || '',
+          authorName: data.authorName || 'Student',
+          authorRole: data.authorRole || 'student',
+          authorSchool: data.authorSchool || undefined,
+          createdAt: tsToIso(data.createdAt),
+        };
+      })
+      .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, `community_posts/${postId}/replies`);
   }

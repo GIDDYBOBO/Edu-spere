@@ -926,16 +926,16 @@ export const HomeView: React.FC = () => {
             {/* Quick Helper Box */}
             <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2">
               <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-900">
-                Are you an Institution Registrar?
+                Need to Update School Information?
               </h4>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Publish your official academic calendar, post-UTME screening dates, and departmental quotas.
+                Submit updated academic calendars, post-UTME screening dates, fees, or departmental details for review.
               </p>
               <button
                 onClick={() => setCurrentTab('registrar_portal')}
                 className="text-xs font-semibold text-teal-700 hover:text-teal-800 inline-flex items-center gap-1"
               >
-                <span>Access Institution Admin Portal</span>
+                <span>Submit School Update Form</span>
                 <ArrowRight className="w-3 h-3" />
               </button>
             </div>
@@ -1081,17 +1081,17 @@ export const HomeView: React.FC = () => {
           <div className="max-w-3xl mx-auto text-center flex flex-col items-center gap-5">
             <div className="space-y-2">
               <h3 className="text-xl sm:text-2xl font-bold tracking-tight">
-                Does your institution have unlisted programs or new accreditation?
+                Does your institution have unlisted programs or updated accreditation?
               </h3>
               <p className="text-xs sm:text-sm text-teal-100 leading-relaxed">
-                Submit your school charter, NUC/NBTE/NCCE verification certificate, and official admission cut-offs directly to the registry.
+                Fill out our direct submission form with your school details, NUC/NBTE/NCCE accreditation info, and admission cut-offs so our team can update the live site.
               </p>
             </div>
             <button
               onClick={() => setCurrentTab('registrar_portal')}
               className="px-6 py-3 bg-white text-teal-900 font-semibold text-xs sm:text-sm rounded-lg hover:bg-teal-50 transition-colors shrink-0 shadow-lg"
             >
-              Request Institutional Registrar Access
+              Submit School Details &amp; Updates
             </button>
           </div>
         </div>

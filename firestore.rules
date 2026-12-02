@@ -197,7 +197,10 @@ service cloud.firestore {
       ])
         && data.keys().hasOnly([
           'id', 'institutionId', 'institutionName', 'proposerUid',
-          'proposerName', 'proposerEmail', 'summary', 'proposedUpdates',
+          'proposerName', 'proposerEmail', 'officialTitle', 'officialEmail',
+          'officialPhone', 'domainMatched', 'isNewInstitution',
+          'verificationImageData', 'newInstitutionMeta',
+          'summary', 'proposedUpdates',
           'status', 'reviewedBy', 'reviewedByName', 'reviewedNotes',
           'createdAt', 'updatedAt'
         ])
@@ -207,6 +210,25 @@ service cloud.firestore {
         && data.proposerUid is string && data.proposerUid.size() >= 1 && data.proposerUid.size() <= 128
         && data.proposerName is string && data.proposerName.size() >= 1 && data.proposerName.size() <= 120
         && data.proposerEmail is string && data.proposerEmail.size() >= 3 && data.proposerEmail.size() <= 180
+        && isOptString(data, 'officialTitle', 120)
+        && isOptString(data, 'officialEmail', 180)
+        && isOptString(data, 'officialPhone', 64)
+        && (!('domainMatched' in data) || data.domainMatched is bool)
+        && (!('isNewInstitution' in data) || data.isNewInstitution is bool)
+        && isOptString(data, 'verificationImageData', 150000)
+        && (!('newInstitutionMeta' in data) || (
+          data.newInstitutionMeta is map &&
+          data.newInstitutionMeta.keys().hasOnly([
+            'state', 'level', 'ownership', 'accreditationBody', 'city', 'lga', 'acronym'
+          ]) &&
+          isOptString(data.newInstitutionMeta, 'state', 64) &&
+          isOptString(data.newInstitutionMeta, 'level', 64) &&
+          isOptString(data.newInstitutionMeta, 'ownership', 64) &&
+          isOptString(data.newInstitutionMeta, 'accreditationBody', 160) &&
+          isOptString(data.newInstitutionMeta, 'city', 80) &&
+          isOptString(data.newInstitutionMeta, 'lga', 80) &&
+          isOptString(data.newInstitutionMeta, 'acronym', 32)
+        ))
         && data.summary is string && data.summary.size() >= 3 && data.summary.size() <= 600
         && data.proposedUpdates is map
         && data.proposedUpdates.keys().hasOnly([
@@ -608,7 +630,7 @@ service cloud.firestore {
         && isValidId(data.quizId)
         && attemptId == data.uid + '__' + data.quizId
         && data.quizTitle is string && data.quizTitle.size() >= 3 && data.quizTitle.size() <= 200
-        && data.scorePercent is number && data.scorePercent >= 70 && data.scorePercent <= 100
+        && data.scorePercent is number && data.scorePercent >= 60 && data.scorePercent <= 100
         && data.passed == true
         && data.rewardEduAwarded is number && data.rewardEduAwarded > 0 && data.rewardEduAwarded <= 50
         && data.completedAt is timestamp;
@@ -862,7 +884,7 @@ service cloud.firestore {
     // ---------------------------------------------------------
     match /public_profiles/{userId} {
       allow get: if isValidId(userId);
-      allow list: if resource.data.schoolName is string;
+      allow list: if resource.data.schoolName is string || resource.data.institutionId is string;
 
       allow create: if isValidId(userId)
         && isOwner(userId)
@@ -923,10 +945,9 @@ service cloud.firestore {
       );
 
       allow create: if isValidId(proposalId)
-        && (isInstitutionAdmin() || isSuperAdmin())
+        && isVerifiedUser()
         && isValidChangeProposal(incoming(), proposalId)
         && incoming().proposerUid == request.auth.uid
-        && (isSuperAdmin() || ('institutionId' in userDocData() && userDocData().institutionId == incoming().institutionId))
         && incoming().status == 'pending'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
@@ -952,7 +973,7 @@ service cloud.firestore {
     // ---------------------------------------------------------
     match /resource_metrics/{resourceId} {
       allow get: if isValidId(resourceId);
-      allow list: if resource.data.downloadCount is number;
+      allow list: if request.query.limit <= 100;
 
       allow create: if isValidId(resourceId)
         && isValidResourceMetric(incoming(), resourceId)
@@ -971,7 +992,7 @@ service cloud.firestore {
 
     match /shared_resources/{resourceId} {
       allow get: if isValidId(resourceId);
-      allow list: if resource.data.downloadCount is number;
+      allow list: if request.query.limit <= 100;
 
       allow create: if isValidId(resourceId)
         && isVerifiedUser()
@@ -1001,7 +1022,7 @@ service cloud.firestore {
     // ---------------------------------------------------------
     match /study_communities/{communityId} {
       allow get: if isValidId(communityId);
-      allow list: if resource.data.memberCount is number;
+      allow list: if request.query.limit <= 100;
 
       allow create: if isValidId(communityId)
         && isVerifiedUser()
@@ -1028,7 +1049,7 @@ service cloud.firestore {
 
     match /community_posts/{postId} {
       allow get: if isValidId(postId);
-      allow list: if resource.data.repliesCount is number;
+      allow list: if request.query.limit <= 100;
 
       allow create: if isValidId(postId)
         && isVerifiedUser()
@@ -1095,7 +1116,7 @@ service cloud.firestore {
     // ---------------------------------------------------------
     match /resource_requests/{requestId} {
       allow get: if isValidId(requestId);
-      allow list: if resource.data.bountyAmount is number;
+      allow list: if request.query.limit <= 100;
 
       allow create: if isValidId(requestId)
         && isVerifiedUser()
@@ -1313,7 +1334,7 @@ service cloud.firestore {
 
     match /certificates/{certificateId} {
       allow get: if isValidId(certificateId);
-      allow list: if resource.data.verificationCode is string;
+      allow list: if resource.data.verificationCode is string || (isVerifiedUser() && (isSuperAdmin() || resource.data.uid == request.auth.uid));
 
       allow create: if isValidId(certificateId)
         && isVerifiedUser()

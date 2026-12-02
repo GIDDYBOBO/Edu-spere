@@ -302,7 +302,7 @@ export const InstitutionProfileView: React.FC = () => {
                 onClick={() => setCurrentTab('registrar_portal')}
                 className="self-start sm:self-auto px-3 py-1 bg-amber-400 text-slate-950 font-semibold rounded hover:bg-amber-300 transition-colors"
               >
-                Open Registrar Update Desk
+                Open School Update Form
               </button>
             ) : (
               <button

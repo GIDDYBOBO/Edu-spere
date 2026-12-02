@@ -16,6 +16,7 @@ import {
   reviewRegistrarAccessRequest,
   fetchAllChangeProposals,
   reviewInstitutionChangeProposal,
+  NEW_INSTITUTION_SUBMISSION_ID,
 } from '../services/firestoreInstitutionService';
 import { resolveImageUrl } from '../lib/media';
 import { AdminIntelligenceTab } from './AdminIntelligenceTab';
@@ -191,7 +192,7 @@ export const AdminDashboard: React.FC = () => {
     { id: 'institutions', label: `Institutions (${scopedInstitutions.length})`, allowed: isSuperAdmin || isVerificationAdmin },
     {
       id: 'registrar_requests',
-      label: `Registrar Access & Proposals (${pendingReqCount + pendingPropCount})`,
+      label: `School Submissions (${pendingPropCount + pendingReqCount})`,
       allowed: isSuperAdmin,
     },
     { id: 'academics', label: 'Faculties & Courses', allowed: isSuperAdmin },
@@ -500,6 +501,88 @@ export const AdminDashboard: React.FC = () => {
       schoolFees: inst.schoolFeesRange || '',
     });
     setFormErrors({});
+    setIsFormOpen(true);
+  };
+
+  const loadSubmissionIntoEditor = (prop: InstitutionChangeProposal) => {
+    const isNew = prop.isNewInstitution || prop.institutionId === NEW_INSTITUTION_SUBMISSION_ID;
+    const existingInst = !isNew
+      ? institutions.find((i) => i.id === prop.institutionId) || null
+      : null;
+    const upd = prop.proposedUpdates || {};
+    const meta = prop.newInstitutionMeta || {};
+
+    setFormSubmitError(null);
+    setFormErrors({});
+
+    if (existingInst) {
+      setEditingInstId(existingInst.id);
+      setFormData({
+        name: existingInst.name,
+        commonName: existingInst.commonName || '',
+        acronym: existingInst.acronym || '',
+        establishmentYear: existingInst.establishmentYear || 1960,
+        description: upd.description || existingInst.description || '',
+        category: existingInst.category || inferCategoryFromLevel(existingInst.level),
+        level: existingInst.level,
+        ownership: existingInst.ownership,
+        state: existingInst.state,
+        lga: existingInst.lga || '',
+        city: existingInst.city,
+        address: upd.address || existingInst.address || '',
+        websiteUrl: upd.websiteUrl || existingInst.websiteUrl || 'https://',
+        email: upd.email || existingInst.email || '',
+        phone: upd.phone || existingInst.phone || '',
+        accreditationBody:
+          existingInst.accreditationBody || 'National Universities Commission (NUC)',
+        accreditationStatus: existingInst.accreditationStatus || '',
+        accreditationReference: existingInst.accreditationReference || '',
+        verificationStatus: existingInst.verificationStatus,
+        sourceName: existingInst.sourceReference?.name || '',
+        sourceUrl: existingInst.sourceReference?.url || '',
+        logoUrl: existingInst.logoUrl || '',
+        coverImageUrl: existingInst.coverImageUrl || '',
+        motto: upd.motto || existingInst.motto || '',
+        chancellorOrPrincipal:
+          upd.chancellorOrPrincipal || existingInst.chancellorOrPrincipal || '',
+        studentPopulationRange:
+          upd.studentPopulationRange || existingInst.studentPopulationRange || '',
+        schoolFees: upd.schoolFeesRange || existingInst.schoolFeesRange || '',
+      });
+    } else {
+      const level = (meta.level as InstitutionLevel) || 'private_university';
+      setEditingInstId(null);
+      setFormData({
+        name: prop.institutionName || '',
+        commonName: '',
+        acronym: meta.acronym || '',
+        establishmentYear: new Date().getFullYear(),
+        description: upd.description || prop.summary || '',
+        category: inferCategoryFromLevel(level),
+        level,
+        ownership: (meta.ownership as OwnershipType) || 'Private',
+        state: meta.state || 'Lagos',
+        lga: meta.lga || '',
+        city: meta.city || meta.state || 'Lagos',
+        address: upd.address || '',
+        websiteUrl: upd.websiteUrl || 'https://',
+        email: upd.email || prop.officialEmail || '',
+        phone: upd.phone || prop.officialPhone || '',
+        accreditationBody:
+          meta.accreditationBody || 'National Universities Commission (NUC)',
+        accreditationStatus: '',
+        accreditationReference: '',
+        verificationStatus: 'pending_verification',
+        sourceName: `Submitted by ${prop.proposerName}${prop.officialTitle ? ` (${prop.officialTitle})` : ''}`,
+        sourceUrl: upd.websiteUrl || '',
+        logoUrl: '',
+        coverImageUrl: '',
+        motto: upd.motto || '',
+        chancellorOrPrincipal: upd.chancellorOrPrincipal || '',
+        studentPopulationRange: upd.studentPopulationRange || '',
+        schoolFees: upd.schoolFeesRange || '',
+      });
+    }
     setIsFormOpen(true);
   };
 
@@ -900,7 +983,7 @@ export const AdminDashboard: React.FC = () => {
                 className="w-full sm:w-auto px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-lg text-xs font-semibold transition-colors shadow-sm inline-flex items-center justify-center gap-1.5"
               >
                 <Shield className="w-3.5 h-3.5" />
-                <span>Open Your Scoped School Registrar Portal</span>
+                <span>Open School Update Form</span>
               </button>
             ) : (
               <button
@@ -2255,16 +2338,16 @@ export const AdminDashboard: React.FC = () => {
           </div>
         )}
 
-        {/* TAB 10: REGISTRAR ACCESS APPLICATIONS & SCOPED CHANGE PROPOSALS */}
+        {/* TAB 10: SCHOOL UPDATE SUBMISSIONS & REGISTRAR QUEUE */}
         {effectiveTab === 'registrar_requests' && isSuperAdmin && (
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
               <div>
                 <h2 className="text-base font-bold text-slate-900">
-                  Institutional Registrar Verification &amp; Staged School Updates
+                  Submitted School Information &amp; Update Forms
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Verify VC / Registrar identity (institutional domain match, photo ID, scheduled WAT call) before granting single-school access, and approve staged changes before they go live.
+                  Review details submitted by school officials and contributors. Load any submission directly into the School Editor or publish approved updates straight to the live registry.
                 </p>
               </div>
               <button
@@ -2273,34 +2356,299 @@ export const AdminDashboard: React.FC = () => {
                 className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 disabled:opacity-60 self-start sm:self-auto"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loadingRequestsTab ? 'animate-spin' : ''}`} />
-                <span>Refresh Queues</span>
+                <span>Refresh Queue</span>
               </button>
             </div>
 
-            {/* PANEL 1: REGISTRAR ACCESS APPLICATIONS */}
+            {/* PANEL 1: SUBMITTED SCHOOL FORMS & UPDATES */}
             <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm space-y-4">
               <div className="flex items-center justify-between border-b border-slate-200 pb-3">
                 <div className="flex items-center gap-2">
-                  <UserCheck className="w-4 h-4 text-teal-700" />
+                  <FileCheck2 className="w-4 h-4 text-teal-700" />
                   <h3 className="text-sm font-bold text-slate-900">
-                    Verified Registrar &amp; VC Access Applications ({accessRequests.length})
+                    School Update &amp; Addition Submissions ({changeProposals.length})
                   </h3>
                 </div>
                 <span className="text-xs text-amber-700 font-semibold">
-                  {pendingReqCount} awaiting verification
+                  {pendingPropCount} awaiting review
                 </span>
               </div>
 
-              {loadingRequestsTab && accessRequests.length === 0 ? (
+              {loadingRequestsTab && changeProposals.length === 0 ? (
                 <div className="py-10 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
                   <Loader2 className="w-4 h-4 animate-spin text-teal-700" />
-                  <span>Loading registrar access queue from Cloud Firestore...</span>
+                  <span>Loading submitted school forms from Cloud Firestore...</span>
                 </div>
-              ) : accessRequests.length === 0 ? (
+              ) : changeProposals.length === 0 ? (
                 <div className="py-8 text-center text-xs text-slate-500">
-                  No institutional registrar access requests have been submitted yet.
+                  No school information or update forms have been submitted yet.
                 </div>
               ) : (
+                <div className="space-y-4">
+                  {changeProposals.map((prop) => {
+                    const isBusy = processingProposalId === prop.id;
+                    const noteValue = proposalReviewNotes[prop.id] ?? prop.reviewedNotes ?? '';
+                    const isNewSchoolSubmission = Boolean(
+                      prop.isNewInstitution || prop.institutionId === NEW_INSTITUTION_SUBMISSION_ID
+                    );
+                    const handleProposalDecision = async (decision: 'approved' | 'rejected') => {
+                      setProcessingProposalId(prop.id);
+                      try {
+                        const baselineInst = !isNewSchoolSubmission
+                          ? institutions.find((i) => i.id === prop.institutionId)
+                          : undefined;
+                        await reviewInstitutionChangeProposal(
+                          prop,
+                          decision,
+                          noteValue,
+                          baselineInst,
+                          currentUser
+                        );
+                        await refreshInstitutions();
+                        await loadRegistrarAndProposalQueues();
+                        showToast(
+                          decision === 'approved'
+                            ? isNewSchoolSubmission
+                              ? `Marked "${prop.institutionName}" submission approved. Click Open in School Editor if you still need to add and publish the school record.`
+                              : `Applied updates for ${prop.institutionName} to the live registry.`
+                            : `Rejected submission for ${prop.institutionName}.`,
+                          decision === 'approved' ? 'success' : 'warning'
+                        );
+                      } catch (err) {
+                        showToast(
+                          err instanceof Error ? err.message : 'Unable to process school submission.',
+                          'warning'
+                        );
+                      } finally {
+                        setProcessingProposalId(null);
+                      }
+                    };
+
+                    const updateEntries = Object.entries(prop.proposedUpdates || {}).filter(
+                      ([, v]) => v !== undefined && v !== ''
+                    );
+
+                    return (
+                      <div
+                        key={prop.id}
+                        className="border border-slate-200 rounded-xl p-4 sm:p-5 bg-slate-50/70 space-y-3"
+                      >
+                        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
+                          <div className="space-y-1.5 flex-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h4 className="text-sm font-bold text-slate-900">
+                                {prop.institutionName}
+                              </h4>
+                              <span
+                                className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                                  isNewSchoolSubmission
+                                    ? 'bg-sky-100 text-sky-800'
+                                    : 'bg-slate-200 text-slate-800'
+                                }`}
+                              >
+                                {isNewSchoolSubmission ? 'New / Unlisted School' : 'Update Existing School'}
+                              </span>
+                              {prop.domainMatched && (
+                                <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[11px] font-semibold">
+                                  Domain Matched
+                                </span>
+                              )}
+                              <span
+                                className={`px-2 py-0.5 rounded text-[11px] font-semibold capitalize ${
+                                  prop.status === 'approved'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : prop.status === 'rejected'
+                                      ? 'bg-red-100 text-red-800'
+                                      : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {prop.status}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-600">
+                              Submitted by <strong>{prop.proposerName}</strong>
+                              {prop.officialTitle ? ` (${prop.officialTitle})` : ''} ·{' '}
+                              <span className="font-mono">{prop.officialEmail || prop.proposerEmail}</span>
+                              {prop.officialPhone ? ` · ${prop.officialPhone}` : ''} ·{' '}
+                              {prop.createdAt ? new Date(prop.createdAt).toLocaleString() : 'Recent'}
+                            </p>
+                          </div>
+
+                          {prop.verificationImageData && (
+                            <button
+                              type="button"
+                              onClick={() => setPreviewImageModal(prop.verificationImageData || null)}
+                              className="group shrink-0 border border-slate-300 rounded-lg overflow-hidden bg-white shadow-sm hover:border-teal-600 transition-colors self-start"
+                              title="Click to inspect attached circular or verification photo"
+                            >
+                              <img
+                                src={prop.verificationImageData}
+                                alt={`${prop.institutionName} supporting document`}
+                                className="w-24 h-16 object-cover"
+                              />
+                              <span className="block text-[10px] font-semibold text-slate-700 py-0.5 px-2 bg-slate-50 group-hover:bg-teal-50 group-hover:text-teal-800">
+                                Inspect Attachment
+                              </span>
+                            </button>
+                          )}
+                        </div>
+
+                        <p className="text-xs text-slate-700 bg-white border border-slate-200 rounded-lg p-2.5">
+                          <strong className="text-slate-900">Submission Summary:</strong> {prop.summary}
+                        </p>
+
+                        {prop.newInstitutionMeta && (
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-sky-50/70 border border-sky-200 rounded-lg p-3 text-xs">
+                            {prop.newInstitutionMeta.acronym && (
+                              <div>
+                                <span className="text-[11px] font-semibold text-slate-500 block">Acronym</span>
+                                <span className="text-slate-900 font-medium">{prop.newInstitutionMeta.acronym}</span>
+                              </div>
+                            )}
+                            {prop.newInstitutionMeta.state && (
+                              <div>
+                                <span className="text-[11px] font-semibold text-slate-500 block">State</span>
+                                <span className="text-slate-900 font-medium">{prop.newInstitutionMeta.state}</span>
+                              </div>
+                            )}
+                            {prop.newInstitutionMeta.city && (
+                              <div>
+                                <span className="text-[11px] font-semibold text-slate-500 block">City / LGA</span>
+                                <span className="text-slate-900 font-medium">
+                                  {prop.newInstitutionMeta.city}
+                                  {prop.newInstitutionMeta.lga ? ` (${prop.newInstitutionMeta.lga})` : ''}
+                                </span>
+                              </div>
+                            )}
+                            {prop.newInstitutionMeta.ownership && (
+                              <div>
+                                <span className="text-[11px] font-semibold text-slate-500 block">Ownership / Type</span>
+                                <span className="text-slate-900 font-medium">
+                                  {prop.newInstitutionMeta.ownership}
+                                  {prop.newInstitutionMeta.level
+                                    ? ` · ${EDUCATION_LEVEL_LABELS[prop.newInstitutionMeta.level as InstitutionLevel] || prop.newInstitutionMeta.level}`
+                                    : ''}
+                                </span>
+                              </div>
+                            )}
+                            {prop.newInstitutionMeta.accreditationBody && (
+                              <div className="col-span-2 sm:col-span-4">
+                                <span className="text-[11px] font-semibold text-slate-500 block">Regulatory Body</span>
+                                <span className="text-slate-900 font-medium">{prop.newInstitutionMeta.accreditationBody}</span>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {updateEntries.length > 0 && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-white border border-slate-200 rounded-lg p-3 text-xs">
+                            {updateEntries.map(([field, val]) => (
+                              <div key={field} className="space-y-0.5 min-w-0">
+                                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                                  {field}
+                                </span>
+                                {field === 'admissionInfo' && typeof val === 'object' && val !== null ? (
+                                  <div className="text-slate-800 space-y-0.5">
+                                    <div>
+                                      Session: <strong>{(val as any).academicSession}</strong> · Cut-Off:{' '}
+                                      <strong>{(val as any).generalCutOffMark}</strong> · Fee: ₦
+                                      {(val as any).postUtmeFeeNaira ?? 0}
+                                    </div>
+                                    {(val as any).applicationDeadline && (
+                                      <div>Deadline: {(val as any).applicationDeadline}</div>
+                                    )}
+                                    {(val as any).admissionPortalUrl && (
+                                      <div className="truncate font-mono text-[11px]">
+                                        {(val as any).admissionPortalUrl}
+                                      </div>
+                                    )}
+                                    {(val as any).guidelines && (
+                                      <div className="text-slate-600">{(val as any).guidelines}</div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <div className="text-slate-800 break-words">
+                                    {typeof val === 'object' && val !== null
+                                      ? JSON.stringify(val)
+                                      : String(val)}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 pt-2 border-t border-slate-200">
+                          <input
+                            type="text"
+                            value={noteValue}
+                            onChange={(e) =>
+                              setProposalReviewNotes((prev) => ({
+                                ...prev,
+                                [prop.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Optional decision note visible to the submitter..."
+                            className="flex-1 px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-900"
+                          />
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => loadSubmissionIntoEditor(prop)}
+                              className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                              <span>Open in School Editor</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy || prop.status === 'approved'}
+                              onClick={() => void handleProposalDecision('approved')}
+                              className="px-3.5 py-1.5 bg-teal-700 hover:bg-teal-800 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                            >
+                              {isBusy ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                              )}
+                              <span>
+                                {isNewSchoolSubmission
+                                  ? 'Mark Approved'
+                                  : 'Accept & Apply to Live School'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy || prop.status === 'rejected'}
+                              onClick={() => void handleProposalDecision('rejected')}
+                              className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg text-xs font-semibold disabled:opacity-50"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* PANEL 2: LEGACY ACCESS APPLICATIONS (SHOWN ONLY IF HISTORICAL ITEMS EXIST) */}
+            {accessRequests.length > 0 && (
+              <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm space-y-4">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+                  <div className="flex items-center gap-2">
+                    <UserCheck className="w-4 h-4 text-teal-700" />
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Legacy Registrar Access Applications ({accessRequests.length})
+                    </h3>
+                  </div>
+                  <span className="text-xs text-amber-700 font-semibold">
+                    {pendingReqCount} awaiting verification
+                  </span>
+                </div>
+
                 <div className="space-y-4">
                   {accessRequests.map((req) => {
                     const isBusy = processingRequestId === req.id;
@@ -2311,16 +2659,16 @@ export const AdminDashboard: React.FC = () => {
                         await reviewRegistrarAccessRequest(req, decision, noteValue, currentUser);
                         showToast(
                           decision === 'approved'
-                            ? `Scoped registrar access granted for ${req.institutionName}.`
+                            ? `Scoped access granted for ${req.institutionName}.`
                             : decision === 'call_scheduled'
                               ? `Verification call marked as scheduled with ${req.applicantName}.`
-                              : `Registrar request rejected for ${req.institutionName}.`,
+                              : `Request rejected for ${req.institutionName}.`,
                           decision === 'rejected' ? 'warning' : 'success'
                         );
                         await loadRegistrarAndProposalQueues();
                       } catch (err) {
                         showToast(
-                          err instanceof Error ? err.message : 'Unable to update registrar request.',
+                          err instanceof Error ? err.message : 'Unable to update access request.',
                           'warning'
                         );
                       } finally {
@@ -2482,157 +2830,8 @@ export const AdminDashboard: React.FC = () => {
                     );
                   })}
                 </div>
-              )}
-            </div>
-
-            {/* PANEL 2: STAGED INSTITUTION CHANGE PROPOSALS */}
-            <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-                <div className="flex items-center gap-2">
-                  <FileCheck2 className="w-4 h-4 text-teal-700" />
-                  <h3 className="text-sm font-bold text-slate-900">
-                    Staged Institution Change Proposals ({changeProposals.length})
-                  </h3>
-                </div>
-                <span className="text-xs text-amber-700 font-semibold">
-                  {pendingPropCount} awaiting Super Admin acceptance
-                </span>
               </div>
-
-              {changeProposals.length === 0 ? (
-                <div className="py-8 text-center text-xs text-slate-500">
-                  No scoped institutional update proposals have been submitted yet.
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {changeProposals.map((prop) => {
-                    const isBusy = processingProposalId === prop.id;
-                    const noteValue = proposalReviewNotes[prop.id] ?? prop.reviewedNotes ?? '';
-                    const handleProposalDecision = async (decision: 'approved' | 'rejected') => {
-                      setProcessingProposalId(prop.id);
-                      try {
-                        const baselineInst = institutions.find((i) => i.id === prop.institutionId);
-                        await reviewInstitutionChangeProposal(
-                          prop,
-                          decision,
-                          noteValue,
-                          baselineInst,
-                          currentUser
-                        );
-                        await refreshInstitutions();
-                        await loadRegistrarAndProposalQueues();
-                        showToast(
-                          decision === 'approved'
-                            ? `Accepted staged changes for ${prop.institutionName} into live registry.`
-                            : `Rejected staged changes for ${prop.institutionName}.`,
-                          decision === 'approved' ? 'success' : 'warning'
-                        );
-                      } catch (err) {
-                        showToast(
-                          err instanceof Error ? err.message : 'Unable to review change proposal.',
-                          'warning'
-                        );
-                      } finally {
-                        setProcessingProposalId(null);
-                      }
-                    };
-
-                    const updateEntries = Object.entries(prop.proposedUpdates || {}).filter(
-                      ([, v]) => v !== undefined && v !== ''
-                    );
-
-                    return (
-                      <div
-                        key={prop.id}
-                        className="border border-slate-200 rounded-xl p-4 sm:p-5 bg-slate-50/70 space-y-3"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <h4 className="text-sm font-bold text-slate-900">
-                              {prop.institutionName}
-                            </h4>
-                            <p className="text-[11px] text-slate-500">
-                              Submitted by <strong>{prop.proposerName}</strong> ({prop.proposerEmail}) ·{' '}
-                              {prop.createdAt ? new Date(prop.createdAt).toLocaleString() : 'Recent'}
-                            </p>
-                          </div>
-                          <span
-                            className={`px-2.5 py-0.5 rounded text-[11px] font-semibold capitalize ${
-                              prop.status === 'approved'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : prop.status === 'rejected'
-                                  ? 'bg-red-100 text-red-800'
-                                  : 'bg-amber-100 text-amber-800'
-                            }`}
-                          >
-                            {prop.status}
-                          </span>
-                        </div>
-
-                        <p className="text-xs text-slate-700 bg-white border border-slate-200 rounded-lg p-2.5">
-                          <strong className="text-slate-900">Change Summary:</strong> {prop.summary}
-                        </p>
-
-                        {updateEntries.length > 0 && (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-white border border-slate-200 rounded-lg p-3 text-xs">
-                            {updateEntries.map(([field, val]) => (
-                              <div key={field} className="space-y-0.5 min-w-0">
-                                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                                  {field}
-                                </span>
-                                <div className="text-slate-800 break-words">
-                                  {typeof val === 'object' && val !== null
-                                    ? JSON.stringify(val)
-                                    : String(val)}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-
-                        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 pt-2 border-t border-slate-200">
-                          <input
-                            type="text"
-                            value={noteValue}
-                            onChange={(e) =>
-                              setProposalReviewNotes((prev) => ({
-                                ...prev,
-                                [prop.id]: e.target.value,
-                              }))
-                            }
-                            placeholder="Review decision notes for the school registrar..."
-                            className="flex-1 px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-900"
-                          />
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              disabled={isBusy || prop.status === 'approved'}
-                              onClick={() => void handleProposalDecision('approved')}
-                              className="px-3.5 py-1.5 bg-teal-700 hover:bg-teal-800 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
-                            >
-                              {isBusy ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                              )}
-                              <span>Accept &amp; Publish to Live School</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isBusy || prop.status === 'rejected'}
-                              onClick={() => void handleProposalDecision('rejected')}
-                              className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg text-xs font-semibold disabled:opacity-50"
-                            >
-                              Reject
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            )}
           </div>
         )}
 
@@ -3656,7 +3855,7 @@ export const AdminDashboard: React.FC = () => {
           >
             <div className="flex items-center justify-between border-b border-slate-200 pb-2">
               <h4 className="text-sm font-bold text-slate-900">
-                Registrar Identity / Appointment Verification Document
+                Submitted Verification / Supporting Circular Document
               </h4>
               <button
                 onClick={() => setPreviewImageModal(null)}
@@ -3668,7 +3867,7 @@ export const AdminDashboard: React.FC = () => {
             <div className="max-h-[75vh] overflow-auto flex items-center justify-center bg-slate-100 rounded-lg p-2">
               <img
                 src={previewImageModal}
-                alt="Registrar verification credential"
+                alt="Submitted verification or circular document"
                 className="max-w-full max-h-[70vh] object-contain rounded"
               />
             </div>

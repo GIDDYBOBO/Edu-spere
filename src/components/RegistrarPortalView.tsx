@@ -1,20 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { Institution, InstitutionChangeProposal, RegistrarAccessRequest } from '../types';
+import { Institution, InstitutionChangeProposal } from '../types';
 import {
-  submitRegistrarAccessRequest,
-  fetchMyRegistrarAccessRequests,
   submitInstitutionChangeProposal,
   fetchMyChangeProposals,
+  NEW_INSTITUTION_SUBMISSION_ID,
 } from '../services/firestoreInstitutionService';
+import { NIGERIAN_STATES, EDUCATION_LEVEL_LABELS } from '../data/nigerianStates';
 import {
   ShieldCheck,
   Building2,
-  PhoneCall,
-  Calendar,
-  Clock,
   Upload,
-  CheckCircle2,
   AlertCircle,
   LogIn,
   Lock,
@@ -23,13 +19,19 @@ import {
   Loader2,
   ArrowRight,
   FileCheck2,
+  PlusCircle,
+  Edit3,
 } from 'lucide-react';
 
-const CALL_SLOTS_WAT = [
-  '09:00 AM - 10:00 AM WAT',
-  '11:00 AM - 12:00 PM WAT',
-  '02:00 PM - 03:00 PM WAT',
-  '04:00 PM - 05:00 PM WAT',
+const OWNERSHIP_OPTIONS = ['Federal', 'State', 'Private', 'Missionary', 'Community'] as const;
+
+const ACCREDITATION_BODIES = [
+  'National Universities Commission (NUC)',
+  'National Board for Technical Education (NBTE)',
+  'National Commission for Colleges of Education (NCCE)',
+  'State Ministry of Education',
+  'Federal Ministry of Education',
+  'Other Recognized Regulatory Body',
 ];
 
 function compressImageToDataUrl(file: File): Promise<string> {
@@ -73,12 +75,12 @@ function compressImageToDataUrl(file: File): Promise<string> {
   });
 }
 
-function getDomainMatchStatus(officialEmail: string, websiteUrl?: string): {
+function getDomainMatchStatus(contactEmail: string, websiteUrl?: string): {
   matched: boolean;
   emailDomain: string;
   websiteHost: string;
 } {
-  const emailDomain = (officialEmail.split('@')[1] || '').trim().toLowerCase();
+  const emailDomain = (contactEmail.split('@')[1] || '').trim().toLowerCase();
   if (!websiteUrl || !emailDomain) {
     return { matched: false, emailDomain, websiteHost: '' };
   }
@@ -105,47 +107,46 @@ export const RegistrarPortalView: React.FC = () => {
     showToast,
   } = useApp();
 
-  const isScopedInstitutionAdmin =
-    isAuthenticated &&
-    currentUser.role === 'institution_admin' &&
-    Boolean(currentUser.institutionId);
+  const [submissionMode, setSubmissionMode] = useState<'existing' | 'new'>('existing');
 
-  const assignedInstitution: Institution | null = useMemo(() => {
-    if (!isScopedInstitutionAdmin || !currentUser.institutionId) return null;
-    return institutions.find((i) => i.id === currentUser.institutionId) || null;
-  }, [isScopedInstitutionAdmin, currentUser.institutionId, institutions]);
-
-  // --- Access Request Form State (Unapproved / Requesting Officials) ---
+  // Existing school picker
   const [instFilter, setInstFilter] = useState('');
-  const [selectedInstId, setSelectedInstId] = useState(institutions[0]?.id || '');
-  const [applicantName, setApplicantName] = useState(currentUser.fullName || '');
-  const [officialTitle, setOfficialTitle] = useState('Registrar');
-  const [officialEmail, setOfficialEmail] = useState('');
+  const [selectedInstId, setSelectedInstId] = useState<string>(
+    currentUser.institutionId || institutions[0]?.id || ''
+  );
+
+  // New / Unlisted institution metadata
+  const [newSchoolName, setNewSchoolName] = useState('');
+  const [newSchoolAcronym, setNewSchoolAcronym] = useState('');
+  const [newSchoolState, setNewSchoolState] = useState('Lagos');
+  const [newSchoolCity, setNewSchoolCity] = useState('');
+  const [newSchoolLga, setNewSchoolLga] = useState('');
+  const [newSchoolLevel, setNewSchoolLevel] = useState('private_university');
+  const [newSchoolOwnership, setNewSchoolOwnership] = useState('Private');
+  const [newSchoolAccreditationBody, setNewSchoolAccreditationBody] = useState(
+    ACCREDITATION_BODIES[0]
+  );
+
+  // Submitter contact & credentials (direct form, no call scheduling)
+  const [submitterName, setSubmitterName] = useState(currentUser.fullName || '');
+  const [officialTitle, setOfficialTitle] = useState('Registrar / Admissions Officer');
+  const [officialEmail, setOfficialEmail] = useState(currentUser.email || '');
   const [officialPhone, setOfficialPhone] = useState('');
   const [verificationImageData, setVerificationImageData] = useState('');
-  const [preferredCallDate, setPreferredCallDate] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 2);
-    return d.toISOString().split('T')[0];
-  });
-  const [preferredCallTimeWat, setPreferredCallTimeWat] = useState(CALL_SLOTS_WAT[0]);
-  const [callChannel, setCallChannel] = useState<'Phone Call' | 'WhatsApp Call' | 'Zoom / Google Meet'>('Phone Call');
-  const [authorizationNotes, setAuthorizationNotes] = useState('');
-  const [submittingRequest, setSubmittingRequest] = useState(false);
-  const [requestError, setRequestError] = useState<string | null>(null);
-  const [myRequests, setMyRequests] = useState<RegistrarAccessRequest[]>([]);
-  const [loadingRequests, setLoadingRequests] = useState(false);
 
-  // --- Scoped Editor State (Approved institution_admin for ONLY their school) ---
-  const [motto, setMotto] = useState('');
+  // Institutional details / proposed updates
   const [chancellorOrPrincipal, setChancellorOrPrincipal] = useState('');
+  const [motto, setMotto] = useState('');
   const [websiteUrl, setWebsiteUrl] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
-  const [studentPopulationRange, setStudentPopulationRange] = useState('');
   const [schoolFeesRange, setSchoolFeesRange] = useState('');
+  const [studentPopulationRange, setStudentPopulationRange] = useState('');
   const [description, setDescription] = useState('');
+
+  // Optional Admissions & Post-UTME Calendar updates
+  const [includeAdmissions, setIncludeAdmissions] = useState(false);
   const [academicSession, setAcademicSession] = useState('2025/2026');
   const [generalCutOffMark, setGeneralCutOffMark] = useState<number>(180);
   const [postUtmeFeeNaira, setPostUtmeFeeNaira] = useState<number>(2000);
@@ -153,59 +154,27 @@ export const RegistrarPortalView: React.FC = () => {
   const [admissionPortalUrl, setAdmissionPortalUrl] = useState('');
   const [directEntryInfo, setDirectEntryInfo] = useState('');
   const [guidelines, setGuidelines] = useState('');
+
   const [changeSummary, setChangeSummary] = useState('');
-  const [submittingProposal, setSubmittingProposal] = useState(false);
-  const [proposalError, setProposalError] = useState<string | null>(null);
-  const [myProposals, setMyProposals] = useState<InstitutionChangeProposal[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [mySubmissions, setMySubmissions] = useState<InstitutionChangeProposal[]>([]);
+  const [loadingSubmissions, setLoadingSubmissions] = useState(false);
 
   useEffect(() => {
-    if (currentUser.fullName) setApplicantName(currentUser.fullName);
-  }, [currentUser.fullName]);
+    if (currentUser.fullName) setSubmitterName(currentUser.fullName);
+    if (currentUser.email && !officialEmail) setOfficialEmail(currentUser.email);
+  }, [currentUser.fullName, currentUser.email, officialEmail]);
 
   useEffect(() => {
-    if (!assignedInstitution) return;
-    setMotto(assignedInstitution.motto || '');
-    setChancellorOrPrincipal(assignedInstitution.chancellorOrPrincipal || '');
-    setWebsiteUrl(assignedInstitution.websiteUrl || '');
-    setEmail(assignedInstitution.email || '');
-    setPhone(assignedInstitution.phone || '');
-    setAddress(assignedInstitution.address || '');
-    setStudentPopulationRange(assignedInstitution.studentPopulationRange || '');
-    setSchoolFeesRange(assignedInstitution.schoolFeesRange || '');
-    setDescription(assignedInstitution.description || '');
-    setAcademicSession(assignedInstitution.admissionInfo?.academicSession || '2025/2026');
-    setGeneralCutOffMark(assignedInstitution.admissionInfo?.generalCutOffMark ?? 180);
-    setPostUtmeFeeNaira(assignedInstitution.admissionInfo?.postUtmeFeeNaira ?? 2000);
-    setApplicationDeadline(assignedInstitution.admissionInfo?.applicationDeadline || '');
-    setAdmissionPortalUrl(assignedInstitution.admissionInfo?.admissionPortalUrl || '');
-    setDirectEntryInfo(assignedInstitution.admissionInfo?.directEntryInfo || '');
-    setGuidelines(assignedInstitution.admissionInfo?.guidelines || '');
-  }, [assignedInstitution]);
-
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    let active = true;
-    setLoadingRequests(true);
-    Promise.all([
-      fetchMyRegistrarAccessRequests(currentUser.id).catch(() => []),
-      isScopedInstitutionAdmin ? fetchMyChangeProposals(currentUser.id).catch(() => []) : Promise.resolve([]),
-    ])
-      .then(([reqs, props]) => {
-        if (!active) return;
-        setMyRequests(reqs);
-        setMyProposals(props);
-      })
-      .finally(() => {
-        if (active) setLoadingRequests(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [isAuthenticated, currentUser.id, isScopedInstitutionAdmin]);
+    if (currentUser.institutionId && institutions.some((i) => i.id === currentUser.institutionId)) {
+      setSelectedInstId(currentUser.institutionId);
+    }
+  }, [currentUser.institutionId, institutions]);
 
   const filteredInstitutions = useMemo(() => {
     const q = instFilter.trim().toLowerCase();
-    if (!q) return institutions.slice(0, 120);
+    if (!q) return institutions.slice(0, 140);
     return institutions
       .filter(
         (i) =>
@@ -213,122 +182,216 @@ export const RegistrarPortalView: React.FC = () => {
           i.acronym?.toLowerCase().includes(q) ||
           i.state.toLowerCase().includes(q)
       )
-      .slice(0, 120);
+      .slice(0, 140);
   }, [institutions, instFilter]);
 
-  const selectedInstitution = useMemo(
-    () => institutions.find((i) => i.id === selectedInstId) || filteredInstitutions[0] || null,
-    [institutions, selectedInstId, filteredInstitutions]
-  );
+  const selectedInstitution: Institution | null = useMemo(() => {
+    if (submissionMode !== 'existing') return null;
+    return institutions.find((i) => i.id === selectedInstId) || filteredInstitutions[0] || null;
+  }, [submissionMode, institutions, selectedInstId, filteredInstitutions]);
+
+  // Pre-fill existing institution fields when switching selected institution
+  useEffect(() => {
+    if (submissionMode === 'existing' && selectedInstitution) {
+      setChancellorOrPrincipal(selectedInstitution.chancellorOrPrincipal || '');
+      setMotto(selectedInstitution.motto || '');
+      setWebsiteUrl(selectedInstitution.websiteUrl || '');
+      setEmail(selectedInstitution.email || '');
+      setPhone(selectedInstitution.phone || '');
+      setAddress(selectedInstitution.address || '');
+      setSchoolFeesRange(selectedInstitution.schoolFeesRange || '');
+      setStudentPopulationRange(selectedInstitution.studentPopulationRange || '');
+      setDescription(selectedInstitution.description || '');
+      if (selectedInstitution.admissionInfo) {
+        setAcademicSession(selectedInstitution.admissionInfo.academicSession || '2025/2026');
+        setGeneralCutOffMark(selectedInstitution.admissionInfo.generalCutOffMark ?? 180);
+        setPostUtmeFeeNaira(selectedInstitution.admissionInfo.postUtmeFeeNaira ?? 2000);
+        setApplicationDeadline(selectedInstitution.admissionInfo.applicationDeadline || '');
+        setAdmissionPortalUrl(selectedInstitution.admissionInfo.admissionPortalUrl || '');
+        setDirectEntryInfo(selectedInstitution.admissionInfo.directEntryInfo || '');
+        setGuidelines(selectedInstitution.admissionInfo.guidelines || '');
+      } else {
+        setAcademicSession('2025/2026');
+        setGeneralCutOffMark(180);
+        setPostUtmeFeeNaira(2000);
+        setApplicationDeadline('');
+        setAdmissionPortalUrl('');
+        setDirectEntryInfo('');
+        setGuidelines('');
+      }
+    }
+  }, [submissionMode, selectedInstitution?.id]);
+
+  const handleModeChange = (mode: 'existing' | 'new') => {
+    setSubmissionMode(mode);
+    setSubmitError(null);
+    if (mode === 'new') {
+      setChancellorOrPrincipal('');
+      setMotto('');
+      setWebsiteUrl('');
+      setEmail('');
+      setPhone('');
+      setAddress('');
+      setSchoolFeesRange('');
+      setStudentPopulationRange('');
+      setDescription('');
+      setAcademicSession('2025/2026');
+      setGeneralCutOffMark(180);
+      setPostUtmeFeeNaira(2000);
+      setApplicationDeadline('');
+      setAdmissionPortalUrl('');
+      setDirectEntryInfo('');
+      setGuidelines('');
+      setIncludeAdmissions(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setMySubmissions([]);
+      return;
+    }
+    let active = true;
+    setLoadingSubmissions(true);
+    fetchMyChangeProposals(currentUser.id)
+      .then((props) => {
+        if (active) setMySubmissions(props);
+      })
+      .catch(() => {
+        if (active) setMySubmissions([]);
+      })
+      .finally(() => {
+        if (active) setLoadingSubmissions(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated, currentUser.id]);
 
   const domainStatus = useMemo(
-    () => getDomainMatchStatus(officialEmail, selectedInstitution?.websiteUrl),
-    [officialEmail, selectedInstitution?.websiteUrl]
+    () =>
+      getDomainMatchStatus(
+        officialEmail,
+        submissionMode === 'existing' ? selectedInstitution?.websiteUrl : websiteUrl
+      ),
+    [officialEmail, submissionMode, selectedInstitution?.websiteUrl, websiteUrl]
   );
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setRequestError(null);
+    setSubmitError(null);
     try {
       const compressed = await compressImageToDataUrl(file);
       setVerificationImageData(compressed);
     } catch (err: unknown) {
-      setRequestError(err instanceof Error ? err.message : 'Unable to process image upload.');
+      setSubmitError(err instanceof Error ? err.message : 'Unable to process image upload.');
     }
   };
 
-  const handleSubmitAccessRequest = async (e: React.FormEvent) => {
+  const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    setRequestError(null);
-    if (!selectedInstitution) {
-      setRequestError('Please select the institution you represent.');
-      return;
-    }
-    if (!applicantName.trim() || !officialTitle.trim() || !officialEmail.trim() || !officialPhone.trim()) {
-      setRequestError('Full name, official title, official email, and telephone number are required.');
-      return;
-    }
-    if (!verificationImageData) {
-      setRequestError('Please upload a clear photo of your institutional ID card or official appointment letter for verification.');
-      return;
-    }
-    if (!preferredCallDate || !preferredCallTimeWat) {
-      setRequestError('Please select a preferred date and WAT time window for verification call confirmation.');
-      return;
-    }
+    setSubmitError(null);
 
-    setSubmittingRequest(true);
-    try {
-      const created = await submitRegistrarAccessRequest(
-        {
-          applicantName,
-          officialTitle,
-          institution: selectedInstitution,
-          officialEmail,
-          officialPhone,
-          verificationImageData,
-          preferredCallDate,
-          preferredCallTimeWat,
-          callChannel,
-          authorizationNotes,
-        },
-        currentUser
-      );
-      setMyRequests((prev) => [created, ...prev]);
-      setAuthorizationNotes('');
-      setVerificationImageData('');
-      showToast('Verified institutional access application submitted for review.', 'success');
-    } catch (err: unknown) {
-      setRequestError(err instanceof Error ? err.message : 'Could not submit access application.');
-    } finally {
-      setSubmittingRequest(false);
+    if (submissionMode === 'existing' && !selectedInstitution) {
+      setSubmitError('Please select the institution you want to update.');
+      return;
     }
-  };
-
-  const handleSubmitScopedProposal = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setProposalError(null);
-    if (!assignedInstitution) return;
+    if (submissionMode === 'new' && newSchoolName.trim().length < 3) {
+      setSubmitError('Please enter the official name of the institution.');
+      return;
+    }
+    if (!submitterName.trim() || !officialEmail.trim()) {
+      setSubmitError('Your name and contact email are required.');
+      return;
+    }
     if (changeSummary.trim().length < 5) {
-      setProposalError('Please provide a clear summary of the official changes you are submitting.');
+      setSubmitError('Please provide a clear summary of the school details or updates you are submitting.');
       return;
     }
 
-    setSubmittingProposal(true);
+    const targetInstitution =
+      submissionMode === 'existing' && selectedInstitution
+        ? { id: selectedInstitution.id, name: selectedInstitution.name }
+        : { id: NEW_INSTITUTION_SUBMISSION_ID, name: newSchoolName.trim() };
+
+    const proposedUpdates: Partial<Institution> = {
+      motto: motto.trim() || undefined,
+      chancellorOrPrincipal: chancellorOrPrincipal.trim() || undefined,
+      websiteUrl: websiteUrl.trim() || undefined,
+      email: email.trim() || undefined,
+      phone: phone.trim() || undefined,
+      address: address.trim() || undefined,
+      studentPopulationRange: studentPopulationRange.trim() || undefined,
+      schoolFeesRange: schoolFeesRange.trim() || undefined,
+      description: description.trim() || undefined,
+      ...(includeAdmissions
+        ? {
+            admissionInfo: {
+              academicSession: academicSession.trim() || '2025/2026',
+              generalCutOffMark: Number(generalCutOffMark) || 160,
+              postUtmeFeeNaira: Number(postUtmeFeeNaira) || 2000,
+              applicationDeadline: applicationDeadline.trim() || undefined,
+              admissionPortalUrl: admissionPortalUrl.trim() || undefined,
+              directEntryInfo: directEntryInfo.trim() || undefined,
+              guidelines:
+                guidelines.trim() ||
+                'Admission subject to JAMB CAPS and institutional screening guidelines.',
+            },
+          }
+        : {}),
+    };
+
+    setSubmitting(true);
     try {
       const created = await submitInstitutionChangeProposal(
-        assignedInstitution,
+        targetInstitution,
         changeSummary.trim(),
+        proposedUpdates,
         {
-          motto,
-          chancellorOrPrincipal,
-          websiteUrl,
-          email,
-          phone,
-          address,
-          studentPopulationRange,
-          schoolFeesRange,
-          description,
-          admissionInfo: {
-            academicSession,
-            generalCutOffMark: Number(generalCutOffMark) || 150,
-            postUtmeFeeNaira: Number(postUtmeFeeNaira) || 2000,
-            applicationDeadline,
-            admissionPortalUrl,
-            directEntryInfo,
-            guidelines,
-          },
+          ...currentUser,
+          fullName: submitterName.trim(),
         },
-        currentUser
+        {
+          officialTitle: officialTitle.trim() || undefined,
+          officialEmail: officialEmail.trim(),
+          officialPhone: officialPhone.trim() || undefined,
+          domainMatched: domainStatus.matched,
+          isNewInstitution: submissionMode === 'new',
+          verificationImageData: verificationImageData || undefined,
+          newInstitutionMeta:
+            submissionMode === 'new'
+              ? {
+                  state: newSchoolState,
+                  level: newSchoolLevel,
+                  ownership: newSchoolOwnership,
+                  accreditationBody: newSchoolAccreditationBody,
+                  city: newSchoolCity.trim() || undefined,
+                  lga: newSchoolLga.trim() || undefined,
+                  acronym: newSchoolAcronym.trim() || undefined,
+                }
+              : undefined,
+        }
       );
-      setMyProposals((prev) => [created, ...prev]);
+      setMySubmissions((prev) => [created, ...prev]);
       setChangeSummary('');
-      showToast('Update submitted! Changes are queued for final approval before going live publicly.', 'success');
+      setVerificationImageData('');
+      if (submissionMode === 'new') {
+        setNewSchoolName('');
+        setNewSchoolAcronym('');
+        setNewSchoolCity('');
+        setNewSchoolLga('');
+      }
+      showToast(
+        'Submission received! An administrator will review your details and update the live site directly.',
+        'success'
+      );
     } catch (err: unknown) {
-      setProposalError(err instanceof Error ? err.message : 'Could not submit update proposal.');
+      setSubmitError(
+        err instanceof Error ? err.message : 'Could not submit school update form. Please try again.'
+      );
     } finally {
-      setSubmittingProposal(false);
+      setSubmitting(false);
     }
   };
 
@@ -339,13 +402,13 @@ export const RegistrarPortalView: React.FC = () => {
         <section className="hero-card-centered">
           <div className="flex items-center justify-center flex-wrap gap-2 text-xs font-semibold uppercase tracking-wider text-teal-400">
             <ShieldCheck className="w-4 h-4" />
-            <span>Institutional Registrar & Vice-Chancellor Verification Portal</span>
+            <span>Direct Institutional Information &amp; Update Desk</span>
           </div>
           <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-white">
-            Scoped Institution Update & Verification Desk
+            Submit School Details &amp; Official Updates
           </h1>
           <p className="text-sm text-slate-300 max-w-2xl mx-auto leading-relaxed">
-            Accredited Vice-Chancellors, Chancellors, Registrars, and Admissions Officers can verify their official credentials to manage only their own school&apos;s academic calendar, post-UTME screening dates, and quotas. Every submitted update requires final platform verification before going live publicly.
+            School officials, registrars, and verified representatives can submit updated cut-off marks, fee schedules, Post-UTME screening dates, or new unlisted institutions directly. Our editorial administrator reviews your submission and updates the live directory.
           </p>
         </section>
 
@@ -355,10 +418,10 @@ export const RegistrarPortalView: React.FC = () => {
               <Lock className="w-6 h-6" />
             </div>
             <h2 className="text-lg sm:text-xl font-bold text-slate-900">
-              Sign In to Verify Institutional Authority
+              Sign In to Fill the School Update Form
             </h2>
             <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-lg mx-auto">
-              To safeguard national educational records against unauthorized edits, institutional officials must first authenticate via Google and complete email domain, official ID photo, telephone, and call-schedule verification.
+              Sign in with Google so our administrator can follow up if clarification is needed and show live approval status on your account. No separate access application is required.
             </p>
             <button
               onClick={() => setIsAuthModalOpen(true)}
@@ -368,390 +431,514 @@ export const RegistrarPortalView: React.FC = () => {
               <span>Sign In with Google to Continue</span>
             </button>
           </div>
-        ) : isScopedInstitutionAdmin && assignedInstitution ? (
-          /* APPROVED SCOPED EDITOR: STRICTLY LOCKED TO assignedInstitution ONLY */
-          <div className="space-y-6">
-            <div className="bg-emerald-950 text-white rounded-2xl p-5 sm:p-6 border border-emerald-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-300">
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>Verified Institutional Access · Single-School Scope Only</span>
-                </div>
-                <h2 className="text-xl font-bold text-white">{assignedInstitution.name}</h2>
-                <p className="text-xs text-emerald-200">
-                  Signed in as {currentUser.fullName} ({currentUser.email}). All edits submitted here apply strictly to{' '}
-                  <strong>{assignedInstitution.acronym || assignedInstitution.name}</strong> and stay staged until approved for public release.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => openInstitutionProfile(assignedInstitution.id)}
-                className="px-4 py-2 bg-white text-emerald-950 hover:bg-emerald-50 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
-              >
-                <span>View Public School Page</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <form
-              onSubmit={handleSubmitScopedProposal}
-              className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-6 text-xs"
-            >
-              <div className="border-b border-slate-100 pb-3">
-                <h3 className="text-base font-bold text-slate-900">
-                  Propose Official Updates for {assignedInstitution.acronym || assignedInstitution.name}
-                </h3>
-                <p className="text-slate-500">
-                  Submit updated official cut-offs, screening dates, fees, contact channels, and Senate circulars. Public pages update only after final verification acceptance.
-                </p>
-              </div>
-
-              {proposalError && (
-                <div className="p-3 bg-red-50 border border-red-200 text-red-800 rounded-lg flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{proposalError}</span>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block font-semibold text-slate-800 mb-1">Principal Officer / VC / Provost</label>
-                  <input
-                    type="text"
-                    value={chancellorOrPrincipal}
-                    onChange={(e) => setChancellorOrPrincipal(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-800 mb-1">Institutional Motto</label>
-                  <input
-                    type="text"
-                    value={motto}
-                    onChange={(e) => setMotto(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-800 mb-1">Official Website</label>
-                  <input
-                    type="url"
-                    value={websiteUrl}
-                    onChange={(e) => setWebsiteUrl(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-800 mb-1">Official Registry Email</label>
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-800 mb-1">Official Telephone</label>
-                  <input
-                    type="text"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-800 mb-1">Campus Physical Address</label>
-                  <input
-                    type="text"
-                    value={address}
-                    onChange={(e) => setAddress(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-800 mb-1">Estimated Fee Range</label>
-                  <input
-                    type="text"
-                    value={schoolFeesRange}
-                    onChange={(e) => setSchoolFeesRange(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-800 mb-1">Student Population Range</label>
-                  <input
-                    type="text"
-                    value={studentPopulationRange}
-                    onChange={(e) => setStudentPopulationRange(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-800 mb-1">Institutional Overview & Profile</label>
-                <textarea
-                  rows={3}
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
-                />
-              </div>
-
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-4">
-                <h4 className="font-bold text-slate-900 text-sm">Admissions, Cut-Offs & Post-UTME Calendar</h4>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Academic Session</label>
-                    <input
-                      type="text"
-                      value={academicSession}
-                      onChange={(e) => setAcademicSession(e.target.value)}
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">General UTME Cut-Off</label>
-                    <input
-                      type="number"
-                      min={100}
-                      max={400}
-                      value={generalCutOffMark}
-                      onChange={(e) => setGeneralCutOffMark(Number(e.target.value))}
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Post-UTME Screening Fee (₦)</label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={20000}
-                      value={postUtmeFeeNaira}
-                      onChange={(e) => setPostUtmeFeeNaira(Number(e.target.value))}
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Application Deadline</label>
-                    <input
-                      type="text"
-                      value={applicationDeadline}
-                      onChange={(e) => setApplicationDeadline(e.target.value)}
-                      placeholder="e.g. October 15, 2026"
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block font-semibold text-slate-700 mb-1">Official Admission Portal URL</label>
-                    <input
-                      type="url"
-                      value={admissionPortalUrl}
-                      onChange={(e) => setAdmissionPortalUrl(e.target.value)}
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Post-UTME Screening & Direct Entry Guidelines</label>
-                  <textarea
-                    rows={2}
-                    value={guidelines}
-                    onChange={(e) => setGuidelines(e.target.value)}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-2">
-                <label className="block font-bold text-amber-950">
-                  Summary of Official Changes for Verification Review *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={changeSummary}
-                  onChange={(e) => setChangeSummary(e.target.value)}
-                  placeholder="e.g. Updated 2026/2027 Post-UTME screening date and Senate-approved departmental cut-offs."
-                  className="w-full px-3 py-2 bg-white border border-amber-300 rounded-lg text-slate-900"
-                />
-              </div>
-
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  disabled={submittingProposal}
-                  className="px-6 py-2.5 bg-teal-700 hover:bg-teal-800 text-white font-semibold rounded-lg inline-flex items-center gap-2 disabled:opacity-60 shadow-sm"
-                >
-                  {submittingProposal ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                  <span>Submit Update for Final Review</span>
-                </button>
-              </div>
-            </form>
-
-            {/* Staged Proposals Status Tracker */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-3 text-xs">
-              <h3 className="text-base font-bold text-slate-900">Your Staged Update Submissions</h3>
-              {myProposals.length === 0 ? (
-                <p className="text-slate-500">No update proposals submitted yet.</p>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {myProposals.map((p) => (
-                    <div key={p.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div>
-                        <strong className="text-slate-900 block">{p.summary}</strong>
-                        <span className="text-slate-500">Submitted {p.createdAt.split('T')[0]}</span>
-                        {p.reviewedNotes && (
-                          <div className="text-slate-700 mt-1">Reviewer Note: {p.reviewedNotes}</div>
-                        )}
-                      </div>
-                      <span
-                        className={`px-2.5 py-1 rounded font-semibold uppercase text-[11px] self-start ${
-                          p.status === 'approved'
-                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                            : p.status === 'rejected'
-                              ? 'bg-red-50 text-red-800 border border-red-200'
-                              : 'bg-amber-50 text-amber-800 border border-amber-200'
-                        }`}
-                      >
-                        {p.status}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
         ) : (
-          /* VERIFICATION APPLICATION FORM FOR UNAPPROVED REGISTRARS / VCs */
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
             <form
-              onSubmit={handleSubmitAccessRequest}
-              className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-5 text-xs"
+              onSubmit={handleSubmitForm}
+              className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-6 text-xs"
             >
-              <div className="border-b border-slate-100 pb-3">
-                <h2 className="text-base font-bold text-slate-900">
-                  Apply for Verified Institution-Scoped Access
-                </h2>
-                <p className="text-slate-500 mt-0.5">
-                  Strict verification protocol: upload official identification, verify your institutional email domain, and schedule a confirmation call with our verification desk. Approved officials receive access strictly for their selected school only.
-                </p>
+              {/* Mode Toggle */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    School Information Submission Form
+                  </h2>
+                  <p className="text-slate-500 mt-0.5">
+                    Fill out the relevant fields below and submit directly for registry review.
+                  </p>
+                </div>
+                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleModeChange('existing')}
+                    className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                      submissionMode === 'existing'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Edit3 className="w-3.5 h-3.5 text-teal-700" />
+                    <span>Update Existing School</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleModeChange('new')}
+                    className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                      submissionMode === 'new'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <PlusCircle className="w-3.5 h-3.5 text-teal-700" />
+                    <span>Submit Unlisted School</span>
+                  </button>
+                </div>
               </div>
 
-              {requestError && (
+              {submitError && (
                 <div className="p-3 bg-red-50 border border-red-200 text-red-800 rounded-lg flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{requestError}</span>
+                  <span>{submitError}</span>
                 </div>
               )}
 
-              {/* Select Institution */}
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
-                <label className="block font-bold text-slate-900">
-                  1. Select Your Institution (Single-School Access Scope) *
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              {/* Step 1: Select existing or define new institution */}
+              {submissionMode === 'existing' ? (
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="font-bold text-slate-900">
+                      1. Select Institution to Update *
+                    </label>
+                    {selectedInstitution && (
+                      <button
+                        type="button"
+                        onClick={() => openInstitutionProfile(selectedInstitution.id)}
+                        className="text-[11px] font-semibold text-teal-700 hover:text-teal-800 inline-flex items-center gap-1"
+                      >
+                        <span>View Current Page</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={instFilter}
+                        onChange={(e) => setInstFilter(e.target.value)}
+                        placeholder="Search by school name, acronym, state..."
+                        className="w-full pl-8 pr-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
+                      />
+                    </div>
+                    <select
+                      value={selectedInstitution?.id || ''}
+                      onChange={(e) => setSelectedInstId(e.target.value)}
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
+                    >
+                      {filteredInstitutions.map((inst) => (
+                        <option key={inst.id} value={inst.id}>
+                          {inst.name} ({inst.state})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {selectedInstitution?.websiteUrl && (
+                    <div className="text-[11px] text-slate-600 flex items-center gap-1.5">
+                      <Building2 className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                      <span>Website on file:</span>
+                      <strong className="font-mono text-slate-900">
+                        {domainStatus.websiteHost || selectedInstitution.websiteUrl}
+                      </strong>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+                  <h3 className="font-bold text-slate-900">
+                    1. Unlisted / New Institution Details
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Official Institution Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={newSchoolName}
+                        onChange={(e) => setNewSchoolName(e.target.value)}
+                        placeholder="e.g. Federal University of Technology Babura"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Acronym / Short Name
+                      </label>
+                      <input
+                        type="text"
+                        value={newSchoolAcronym}
+                        onChange={(e) => setNewSchoolAcronym(e.target.value)}
+                        placeholder="e.g. FUTB"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">State / FCT *</label>
+                      <select
+                        value={newSchoolState}
+                        onChange={(e) => setNewSchoolState(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
+                      >
+                        {NIGERIAN_STATES.map((s) => (
+                          <option key={s.code} value={s.name}>
+                            {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">City / Town</label>
+                      <input
+                        type="text"
+                        value={newSchoolCity}
+                        onChange={(e) => setNewSchoolCity(e.target.value)}
+                        placeholder="e.g. Babura"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">LGA</label>
+                      <input
+                        type="text"
+                        value={newSchoolLga}
+                        onChange={(e) => setNewSchoolLga(e.target.value)}
+                        placeholder="Local Government Area"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Institution Type *
+                      </label>
+                      <select
+                        value={newSchoolLevel}
+                        onChange={(e) => setNewSchoolLevel(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
+                      >
+                        {Object.entries(EDUCATION_LEVEL_LABELS).map(([key, label]) => (
+                          <option key={key} value={key}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">Ownership *</label>
+                      <select
+                        value={newSchoolOwnership}
+                        onChange={(e) => setNewSchoolOwnership(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
+                      >
+                        {OWNERSHIP_OPTIONS.map((own) => (
+                          <option key={own} value={own}>
+                            {own}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Regulatory / Charter Body
+                      </label>
+                      <select
+                        value={newSchoolAccreditationBody}
+                        onChange={(e) => setNewSchoolAccreditationBody(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
+                      >
+                        {ACCREDITATION_BODIES.map((body) => (
+                          <option key={body} value={body}>
+                            {body}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Step 2: Submitter contact information */}
+              <div className="space-y-3">
+                <h3 className="font-bold text-slate-900">2. Your Contact &amp; Official Role</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-semibold text-slate-800 mb-1">Your Full Name *</label>
                     <input
                       type="text"
-                      value={instFilter}
-                      onChange={(e) => setInstFilter(e.target.value)}
-                      placeholder="Filter institutions by name, acronym, state..."
-                      className="w-full pl-8 pr-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
+                      required
+                      value={submitterName}
+                      onChange={(e) => setSubmitterName(e.target.value)}
+                      placeholder="Full Name"
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
                     />
                   </div>
-                  <select
-                    value={selectedInstitution?.id || ''}
-                    onChange={(e) => setSelectedInstId(e.target.value)}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
-                  >
-                    {filteredInstitutions.map((inst) => (
-                      <option key={inst.id} value={inst.id}>
-                        {inst.name} ({inst.state})
-                      </option>
-                    ))}
-                  </select>
+                  <div>
+                    <label className="block font-semibold text-slate-800 mb-1">
+                      Role / Designation *
+                    </label>
+                    <select
+                      value={officialTitle}
+                      onChange={(e) => setOfficialTitle(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
+                    >
+                      <option value="Registrar / Admissions Officer">Registrar / Admissions Officer</option>
+                      <option value="Vice-Chancellor / Provost / Rector">Vice-Chancellor / Provost / Rector</option>
+                      <option value="Principal / Head of School">Principal / Head of School</option>
+                      <option value="Public Relations / ICT Officer">Public Relations / ICT Officer</option>
+                      <option value="Academic Staff / Lecturer">Academic Staff / Lecturer</option>
+                      <option value="Student / Alumnus Contributor">Student / Alumnus Contributor</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-800 mb-1">
+                      Contact / Institutional Email *
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={officialEmail}
+                      onChange={(e) => setOfficialEmail(e.target.value)}
+                      placeholder="official@school.edu.ng"
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
+                    />
+                    {officialEmail.includes('@') && domainStatus.websiteHost && (
+                      <p
+                        className={`text-[11px] mt-1 font-medium ${
+                          domainStatus.matched ? 'text-emerald-700' : 'text-slate-500'
+                        }`}
+                      >
+                        {domainStatus.matched
+                          ? `Official domain matched with ${domainStatus.websiteHost}`
+                          : `Submitted via ${domainStatus.emailDomain} (admin will verify against ${domainStatus.websiteHost})`}
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-800 mb-1">
+                      Direct Phone / WhatsApp (Optional)
+                    </label>
+                    <input
+                      type="tel"
+                      value={officialPhone}
+                      onChange={(e) => setOfficialPhone(e.target.value)}
+                      placeholder="+234 800 000 0000"
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
+                    />
+                  </div>
                 </div>
-                {selectedInstitution?.websiteUrl && (
-                  <div className="text-[11px] text-slate-600 flex items-center gap-1.5">
-                    <Building2 className="w-3.5 h-3.5 text-teal-700" />
-                    <span>Official Institutional Domain on Record: </span>
-                    <strong className="font-mono text-slate-900">{domainStatus.websiteHost || selectedInstitution.websiteUrl}</strong>
+              </div>
+
+              {/* Step 3: Institutional Details & Updates */}
+              <div className="space-y-4 pt-2 border-t border-slate-100">
+                <h3 className="font-bold text-slate-900">
+                  3. School Details &amp; Fields to Update
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-semibold text-slate-800 mb-1">
+                      Principal Officer (VC / Rector / Provost / Principal)
+                    </label>
+                    <input
+                      type="text"
+                      value={chancellorOrPrincipal}
+                      onChange={(e) => setChancellorOrPrincipal(e.target.value)}
+                      placeholder="e.g. Prof. Folasade Ogunsola"
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-800 mb-1">
+                      Institutional Motto
+                    </label>
+                    <input
+                      type="text"
+                      value={motto}
+                      onChange={(e) => setMotto(e.target.value)}
+                      placeholder="e.g. In Deed and In Truth"
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-800 mb-1">Official Website</label>
+                    <input
+                      type="url"
+                      value={websiteUrl}
+                      onChange={(e) => setWebsiteUrl(e.target.value)}
+                      placeholder="https://..."
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-800 mb-1">
+                      Official School / Registry Email
+                    </label>
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="info@institution.edu.ng"
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-800 mb-1">
+                      Official Telephone
+                    </label>
+                    <input
+                      type="text"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="+234 ..."
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-800 mb-1">
+                      Campus Physical Address
+                    </label>
+                    <input
+                      type="text"
+                      value={address}
+                      onChange={(e) => setAddress(e.target.value)}
+                      placeholder="Street, Town, State"
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-800 mb-1">
+                      Estimated Tuition / Fee Range
+                    </label>
+                    <input
+                      type="text"
+                      value={schoolFeesRange}
+                      onChange={(e) => setSchoolFeesRange(e.target.value)}
+                      placeholder="e.g. ₦65,000 - ₦145,000 / session"
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-800 mb-1">
+                      Estimated Student Population
+                    </label>
+                    <input
+                      type="text"
+                      value={studentPopulationRange}
+                      onChange={(e) => setStudentPopulationRange(e.target.value)}
+                      placeholder="e.g. 25,000 - 40,000"
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-800 mb-1">
+                    Institutional Overview &amp; Accredited Programmes Note
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="Share updated school description, new faculties/programmes, or NUC/NBTE/NCCE accreditation details..."
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
+                  />
+                </div>
+              </div>
+
+              {/* Optional Admissions & Post-UTME Calendar */}
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-4">
+                <label className="flex items-center justify-between gap-2 cursor-pointer">
+                  <span className="font-bold text-slate-900 text-xs sm:text-sm">
+                    Include Admissions, Cut-Off &amp; Post-UTME Calendar Updates
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={includeAdmissions}
+                    onChange={(e) => setIncludeAdmissions(e.target.checked)}
+                    className="w-4 h-4 accent-teal-700"
+                  />
+                </label>
+
+                {includeAdmissions && (
+                  <div className="space-y-3 pt-2 border-t border-slate-200">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Academic Session
+                        </label>
+                        <input
+                          type="text"
+                          value={academicSession}
+                          onChange={(e) => setAcademicSession(e.target.value)}
+                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          General UTME Cut-Off
+                        </label>
+                        <input
+                          type="number"
+                          min={100}
+                          max={400}
+                          value={generalCutOffMark}
+                          onChange={(e) => setGeneralCutOffMark(Number(e.target.value))}
+                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Post-UTME Fee (₦)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={50000}
+                          value={postUtmeFeeNaira}
+                          onChange={(e) => setPostUtmeFeeNaira(Number(e.target.value))}
+                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Application Deadline
+                        </label>
+                        <input
+                          type="text"
+                          value={applicationDeadline}
+                          onChange={(e) => setApplicationDeadline(e.target.value)}
+                          placeholder="e.g. October 15, 2026"
+                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Official Admission Portal URL
+                        </label>
+                        <input
+                          type="url"
+                          value={admissionPortalUrl}
+                          onChange={(e) => setAdmissionPortalUrl(e.target.value)}
+                          placeholder="https://admissions..."
+                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Screening &amp; Direct Entry Guidelines
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={guidelines}
+                        onChange={(e) => setGuidelines(e.target.value)}
+                        placeholder="Key eligibility criteria, screening instructions, or Direct Entry requirements..."
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
+                      />
+                    </div>
                   </div>
                 )}
               </div>
 
-              {/* Official Identity & Domain Email */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block font-semibold text-slate-800 mb-1">Full Name (VC / Registrar) *</label>
-                  <input
-                    type="text"
-                    required
-                    value={applicantName}
-                    onChange={(e) => setApplicantName(e.target.value)}
-                    placeholder="Prof. / Dr. / Mr. / Mrs. Full Name"
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-800 mb-1">Official Institutional Title *</label>
-                  <select
-                    value={officialTitle}
-                    onChange={(e) => setOfficialTitle(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
-                  >
-                    <option value="Vice-Chancellor">Vice-Chancellor (VC)</option>
-                    <option value="Chancellor / Proprietor">Chancellor / Proprietor</option>
-                    <option value="Registrar">Registrar</option>
-                    <option value="Rector / Provost">Rector / Provost</option>
-                    <option value="Director of Admissions">Director of Admissions</option>
-                    <option value="Principal / Head of School">Principal / Head of School</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-800 mb-1">Official Institutional Email *</label>
-                  <input
-                    type="email"
-                    required
-                    value={officialEmail}
-                    onChange={(e) => setOfficialEmail(e.target.value)}
-                    placeholder="registrar@unilag.edu.ng"
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
-                  />
-                  {officialEmail.includes('@') && (
-                    <p className={`text-[11px] mt-1 font-medium ${domainStatus.matched ? 'text-emerald-700' : 'text-amber-700'}`}>
-                      {domainStatus.matched
-                        ? `Domain verified against ${domainStatus.websiteHost}`
-                        : `Non-matching domain — secondary phone & ID verification required`}
-                    </p>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-800 mb-1">Official Direct Telephone *</label>
-                  <input
-                    type="tel"
-                    required
-                    value={officialPhone}
-                    onChange={(e) => setOfficialPhone(e.target.value)}
-                    placeholder="+234 800 000 0000"
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
-                  />
-                </div>
-              </div>
-
-              {/* Photo ID / Appointment Letter Upload */}
+              {/* Optional Supporting Circular / Verification Photo */}
               <div className="border border-dashed border-slate-300 rounded-xl p-4 bg-slate-50 space-y-2.5">
                 <label className="block font-bold text-slate-900">
-                  2. Upload Official Staff ID Card, Senate Appointment Letter, or Portrait Verification *
+                  4. Supporting Circular, Prospectus Notice, or Official ID (Optional)
                 </label>
                 <div className="flex flex-col sm:flex-row sm:items-center gap-3">
                   <label className="px-4 py-2 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg font-semibold text-slate-800 cursor-pointer inline-flex items-center gap-2 w-fit">
                     <Upload className="w-4 h-4 text-teal-700" />
-                    <span>{verificationImageData ? 'Replace Verification Photo' : 'Upload Verification Image'}</span>
+                    <span>{verificationImageData ? 'Replace Attached Image' : 'Attach Image (Optional)'}</span>
                     <input
                       type="file"
                       accept="image/*"
@@ -760,147 +947,102 @@ export const RegistrarPortalView: React.FC = () => {
                     />
                   </label>
                   <span className="text-[11px] text-slate-500">
-                    Automatically compressed securely before upload. Visible only to verification reviewers.
+                    Optional compressed photo visible only to platform administrators for faster verification.
                   </span>
                 </div>
                 {verificationImageData && (
                   <div className="pt-2 flex items-center gap-3">
                     <img
                       src={verificationImageData}
-                      alt="Verification preview"
+                      alt="Supporting document preview"
                       className="w-24 h-16 object-cover rounded-lg border border-slate-300 bg-white"
                     />
                     <span className="text-emerald-700 font-semibold flex items-center gap-1">
                       <FileCheck2 className="w-4 h-4" />
-                      <span>Verification document attached</span>
+                      <span>Supporting document attached</span>
                     </span>
                   </div>
                 )}
               </div>
 
-              {/* Call Verification Scheduling */}
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
-                <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                  <PhoneCall className="w-4 h-4 text-teal-700" />
-                  <span>3. Schedule Mandatory Identity Verification Call</span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1 flex items-center gap-1">
-                      <Calendar className="w-3.5 h-3.5 text-slate-500" />
-                      <span>Preferred Date *</span>
-                    </label>
-                    <input
-                      type="date"
-                      required
-                      value={preferredCallDate}
-                      onChange={(e) => setPreferredCallDate(e.target.value)}
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1 flex items-center gap-1">
-                      <Clock className="w-3.5 h-3.5 text-slate-500" />
-                      <span>Call Window (WAT) *</span>
-                    </label>
-                    <select
-                      value={preferredCallTimeWat}
-                      onChange={(e) => setPreferredCallTimeWat(e.target.value)}
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
-                    >
-                      {CALL_SLOTS_WAT.map((slot) => (
-                        <option key={slot} value={slot}>
-                          {slot}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Preferred Call Channel *</label>
-                    <select
-                      value={callChannel}
-                      onChange={(e) => setCallChannel(e.target.value as any)}
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
-                    >
-                      <option value="Phone Call">Direct Phone Call</option>
-                      <option value="WhatsApp Call">WhatsApp Video / Voice Call</option>
-                      <option value="Zoom / Google Meet">Zoom / Google Meet Video</option>
-                    </select>
-                  </div>
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Registry Authorization Notes (Optional)
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={authorizationNotes}
-                    onChange={(e) => setAuthorizationNotes(e.target.value)}
-                    placeholder="Provide Senate/Council reference or registrar desk extension..."
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900"
-                  />
-                </div>
+              {/* Required Change Summary */}
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-2">
+                <label className="block font-bold text-amber-950">
+                  Summary of What Should Be Updated / Added *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={changeSummary}
+                  onChange={(e) => setChangeSummary(e.target.value)}
+                  placeholder="e.g. Updated 2025/2026 Post-UTME screening cut-off, school fees range, and official registrar phone."
+                  className="w-full px-3 py-2 bg-white border border-amber-300 rounded-lg text-slate-900"
+                />
               </div>
 
               <div className="flex justify-end">
                 <button
                   type="submit"
-                  disabled={submittingRequest}
+                  disabled={submitting}
                   className="px-6 py-2.5 bg-teal-700 hover:bg-teal-800 text-white font-semibold rounded-lg inline-flex items-center gap-2 disabled:opacity-60 shadow-sm"
                 >
-                  {submittingRequest ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                  <span>Submit Verified Access Request</span>
+                  {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                  <span>Submit School Form for Review</span>
                 </button>
               </div>
             </form>
 
-            {/* Right Sidebar: Application Status & Safeguards */}
+            {/* Right Sidebar: Process & Submission Status */}
             <div className="space-y-6">
               <div className="bg-slate-900 text-white rounded-2xl p-5 border border-slate-800 space-y-3 text-xs">
-                <h3 className="text-sm font-bold text-teal-400">How Scoped Institutional Access Works</h3>
+                <h3 className="text-sm font-bold text-teal-400">How Direct Updates Work</h3>
                 <ol className="space-y-2 text-slate-300 list-decimal list-inside leading-relaxed">
-                  <li>You submit your institutional email, telephone, official ID image, and verification call time.</li>
-                  <li>Our registry desk confirms your identity by call and grants access <strong>strictly to your single institution</strong>.</li>
-                  <li>Any cut-off, calendar, or fee updates you submit remain staged until final platform approval.</li>
+                  <li>Pick an existing institution or switch to Submit Unlisted School to add a missing institution.</li>
+                  <li>Fill in the updated fees, cut-offs, contacts, or accreditation details and submit directly.</li>
+                  <li>Our administrator reviews your submission and publishes verified changes straight to the live site.</li>
                 </ol>
               </div>
 
               <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3 text-xs">
-                <h3 className="text-sm font-bold text-slate-900">Your Access Request Status</h3>
-                {loadingRequests ? (
+                <h3 className="text-sm font-bold text-slate-900">Your Submitted School Forms</h3>
+                {loadingSubmissions ? (
                   <div className="py-4 text-center text-slate-500 flex items-center justify-center gap-2">
                     <Loader2 className="w-4 h-4 animate-spin text-teal-700" />
-                    <span>Checking requests...</span>
+                    <span>Loading submissions...</span>
                   </div>
-                ) : myRequests.length === 0 ? (
-                  <p className="text-slate-500">No verification requests submitted from this account yet.</p>
+                ) : mySubmissions.length === 0 ? (
+                  <p className="text-slate-500">
+                    No school update forms submitted from this account yet.
+                  </p>
                 ) : (
                   <div className="space-y-3">
-                    {myRequests.map((req) => (
-                      <div key={req.id} className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
+                    {mySubmissions.map((item) => (
+                      <div
+                        key={item.id}
+                        className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5"
+                      >
                         <div className="flex items-start justify-between gap-2">
-                          <strong className="text-slate-900">{req.institutionName}</strong>
+                          <strong className="text-slate-900">{item.institutionName}</strong>
                           <span
                             className={`px-2 py-0.5 rounded font-semibold uppercase text-[10px] shrink-0 ${
-                              req.status === 'approved'
+                              item.status === 'approved'
                                 ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                : req.status === 'call_scheduled'
-                                  ? 'bg-blue-50 text-blue-800 border border-blue-200'
-                                  : req.status === 'rejected'
-                                    ? 'bg-red-50 text-red-800 border border-red-200'
-                                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                : item.status === 'rejected'
+                                  ? 'bg-red-50 text-red-800 border border-red-200'
+                                  : 'bg-amber-50 text-amber-800 border border-amber-200'
                             }`}
                           >
-                            {req.status.replace('_', ' ')}
+                            {item.status}
                           </span>
                         </div>
-                        <div className="text-slate-600">{req.officialTitle} · {req.officialEmail}</div>
-                        <div className="text-[11px] text-slate-500">
-                          Call Window: {req.preferredCallDate} ({req.preferredCallTimeWat}) via {req.callChannel}
+                        <div className="text-[11px] text-slate-600">
+                          {item.isNewInstitution ? 'New / Unlisted School' : 'Existing Record Update'} ·{' '}
+                          {item.createdAt ? item.createdAt.split('T')[0] : 'Recent'}
                         </div>
-                        {req.adminNotes && (
+                        <div className="text-slate-700">{item.summary}</div>
+                        {item.reviewedNotes && (
                           <div className="text-[11px] text-slate-700 bg-white border border-slate-200 rounded p-2 mt-1">
-                            Reviewer Note: {req.adminNotes}
+                            Admin Note: {item.reviewedNotes}
                           </div>
                         )}
                       </div>

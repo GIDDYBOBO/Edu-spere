@@ -172,7 +172,7 @@
     },
     "InstitutionChangeProposal": {
       "title": "InstitutionChangeProposal",
-      "description": "Scoped updates proposed by an approved Institution Admin, queued for Super Admin acceptance before updating the live public site.",
+      "description": "Direct institutional details or update submission from verified users or school officials, reviewed and published by the Super Admin.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
@@ -181,6 +181,13 @@
         "proposerUid": { "type": "string", "maxLength": 128 },
         "proposerName": { "type": "string", "maxLength": 120 },
         "proposerEmail": { "type": "string", "maxLength": 180 },
+        "officialTitle": { "type": "string", "maxLength": 120 },
+        "officialEmail": { "type": "string", "maxLength": 180 },
+        "officialPhone": { "type": "string", "maxLength": 64 },
+        "domainMatched": { "type": "boolean" },
+        "isNewInstitution": { "type": "boolean" },
+        "verificationImageData": { "type": "string", "maxLength": 150000 },
+        "newInstitutionMeta": { "type": "object" },
         "summary": { "type": "string", "maxLength": 600 },
         "proposedUpdates": { "type": "object" },
         "status": {

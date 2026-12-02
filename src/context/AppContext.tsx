@@ -228,40 +228,93 @@ const INITIAL_REPORTS_DATA: DataReport[] = [
 
 const STAFF_ROLES: UserRole[] = ['super_admin', 'institution_admin', 'verification_admin', 'editor'];
 
+const TAB_TO_PATH: Record<Exclude<NavigationTab, 'admin'>, string> = {
+  home: '/',
+  dashboard: '/dashboard',
+  schools: '/schools',
+  career_guide: '/career-guide',
+  admissions: '/admissions',
+  scholarships: '/scholarships',
+  news: '/news',
+  rankings: '/rankings',
+  students: '/students',
+  resources: '/resources',
+  community: '/community',
+  academy: '/academy',
+  rewards: '/rewards',
+  registrar_portal: '/submit-update',
+  profile: '/profile',
+};
+
+const PATH_TO_TAB: Record<string, Exclude<NavigationTab, 'admin'>> = Object.entries(
+  TAB_TO_PATH
+).reduce(
+  (acc, [tab, path]) => {
+    acc[path] = tab as Exclude<NavigationTab, 'admin'>;
+    return acc;
+  },
+  {
+    '/home': 'home',
+    '/career_guide': 'career_guide',
+    '/registrar': 'registrar_portal',
+    '/registrar_portal': 'registrar_portal',
+  } as Record<string, Exclude<NavigationTab, 'admin'>>
+);
+
+function buildPublicPath(tab: NavigationTab, instId: string | null): string {
+  if (instId) {
+    return `/school/${encodeURIComponent(instId)}`;
+  }
+  if (tab === 'admin') {
+    return '/';
+  }
+  return TAB_TO_PATH[tab] || '/';
+}
+
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const parseHashRoute = () => {
+  const parseCurrentRoute = (): {
+    tab: NavigationTab;
+    instId: string | null;
+    fromLegacyHash: boolean;
+  } => {
     const hash = window.location.hash.replace(/^#\/?/, '').trim();
-    if (!hash) return { tab: 'home' as NavigationTab, instId: null };
 
     // Secret master admin route: strictly /#prince or #/prince
     if (hash === 'prince' || hash.startsWith('prince?')) {
-      return { tab: 'admin' as NavigationTab, instId: null };
+      return { tab: 'admin', instId: null, fromLegacyHash: false };
     }
 
-    if (hash.startsWith('school/')) {
-      const slugOrId = decodeURIComponent(hash.replace('school/', ''));
-      return { tab: 'schools' as NavigationTab, instId: slugOrId };
+    // Backwards-compatible handling if someone opens an older hash bookmark; immediately strip the hash
+    if (hash) {
+      if (hash.startsWith('school/')) {
+        const slugOrId = decodeURIComponent(hash.slice('school/'.length));
+        return { tab: 'schools', instId: slugOrId || null, fromLegacyHash: true };
+      }
+      const mapped = PATH_TO_TAB[`/${hash}`];
+      if (mapped) {
+        return { tab: mapped, instId: null, fromLegacyHash: true };
+      }
+      return { tab: 'home', instId: null, fromLegacyHash: true };
     }
 
-    if (hash === 'registrar') {
-      return { tab: 'registrar_portal' as NavigationTab, instId: null };
+    const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
+    if (pathname.startsWith('/school/')) {
+      const slugOrId = decodeURIComponent(pathname.slice('/school/'.length));
+      return { tab: 'schools', instId: slugOrId || null, fromLegacyHash: false };
     }
 
-    // Ignore '#/admin' so master admin dashboard is strictly hidden behind '/#prince'
-    const validTabs: NavigationTab[] = [
-      'home', 'dashboard', 'schools', 'career_guide', 'news', 'admissions', 'scholarships',
-      'rankings', 'students', 'resources', 'community', 'academy', 'rewards',
-      'registrar_portal', 'profile',
-    ];
-    if (validTabs.includes(hash as NavigationTab)) {
-      return { tab: hash as NavigationTab, instId: null };
+    // Ignore '/admin' or '#/admin' so master admin route remains strictly private
+    const matchedTab = PATH_TO_TAB[pathname];
+    if (matchedTab) {
+      return { tab: matchedTab, instId: null, fromLegacyHash: false };
     }
-    return { tab: 'home' as NavigationTab, instId: null };
+
+    return { tab: 'home', instId: null, fromLegacyHash: false };
   };
 
-  const initialRoute = parseHashRoute();
+  const initialRoute = parseCurrentRoute();
   const [currentTab, setCurrentTabState] = useState<NavigationTab>(initialRoute.tab);
   const [selectedInstitutionId, setSelectedInstitutionIdState] = useState<string | null>(initialRoute.instId);
   const [academyFocusTab, setAcademyFocusTab] = useState<'courses' | 'quizzes' | 'certificates'>('courses');
@@ -445,14 +498,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [refreshInstitutions]);
 
   useEffect(() => {
-    const handleHashChange = () => {
-      const route = parseHashRoute();
+    if (initialRoute.fromLegacyHash) {
+      const cleanPath = buildPublicPath(initialRoute.tab, initialRoute.instId);
+      window.history.replaceState(null, '', cleanPath);
+    }
+
+    const handleRouteSync = () => {
+      const route = parseCurrentRoute();
       setCurrentTabState(route.tab);
       setSelectedInstitutionIdState(route.instId);
+      if (route.fromLegacyHash) {
+        window.history.replaceState(null, '', buildPublicPath(route.tab, route.instId));
+      }
     };
 
-    window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
+    window.addEventListener('popstate', handleRouteSync);
+    window.addEventListener('hashchange', handleRouteSync);
+    return () => {
+      window.removeEventListener('popstate', handleRouteSync);
+      window.removeEventListener('hashchange', handleRouteSync);
+    };
   }, []);
 
   const showToast = (message: string, type: 'success' | 'info' | 'warning' = 'success') => {
@@ -463,29 +528,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }, 4500);
   };
 
+  const pushCleanPath = (path: string) => {
+    const currentFull = `${window.location.pathname}${window.location.hash}`;
+    if (currentFull !== path) {
+      window.history.pushState(null, '', path);
+    }
+  };
+
   const setCurrentTab = (tab: NavigationTab) => {
     setSelectedInstitutionIdState(null);
     setCurrentTabState(tab);
-    if (tab === 'admin') {
-      window.location.hash = '/prince';
-    } else if (tab === 'registrar_portal') {
-      window.location.hash = '/registrar';
-    } else {
-      window.location.hash = `/${tab}`;
+    if (tab !== 'admin') {
+      pushCleanPath(buildPublicPath(tab, null));
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const setSelectedInstitutionId = (id: string | null) => {
+    if (id === null && selectedInstitutionId === null) {
+      return;
+    }
     setSelectedInstitutionIdState(id);
     if (id) {
-      window.location.hash = `/school/${encodeURIComponent(id)}`;
-    } else if (currentTab === 'admin') {
-      window.location.hash = '/prince';
-    } else if (currentTab === 'registrar_portal') {
-      window.location.hash = '/registrar';
-    } else {
-      window.location.hash = `/${currentTab}`;
+      pushCleanPath(`/school/${encodeURIComponent(id)}`);
+    } else if (currentTab !== 'admin') {
+      pushCleanPath(buildPublicPath(currentTab, null));
     }
   };
 
@@ -493,7 +560,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const matched = institutions.find((i) => i.id === idOrSlug || i.slug === idOrSlug);
     const target = matched?.slug || idOrSlug;
     setSelectedInstitutionIdState(target);
-    window.location.hash = `/school/${encodeURIComponent(target)}`;
+    pushCleanPath(`/school/${encodeURIComponent(target)}`);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 

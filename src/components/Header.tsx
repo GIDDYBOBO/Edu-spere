@@ -6,7 +6,6 @@ export const Header: React.FC = () => {
   const {
     currentTab,
     setCurrentTab,
-    isLiveDatabase,
     setSelectedInstitutionId,
     isAuthenticated,
     currentUser,
@@ -45,26 +44,6 @@ export const Header: React.FC = () => {
 
   return (
     <header className="sticky top-0 z-50 bg-slate-900 text-white border-b border-slate-800 shadow-sm">
-      {/* Platform Environment Notice Strip (Subtle Top Line) */}
-      <div className="bg-slate-950 border-b border-slate-800/60">
-        <div className="app-container py-1.5 text-xs text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-1 text-center sm:text-left">
-          <div className="flex items-center justify-center sm:justify-start gap-2 sm:gap-3 flex-wrap">
-            <span className="text-teal-400 font-medium">Federal Republic of Nigeria</span>
-            <span className="text-slate-600">·</span>
-            <span>Unified Education Intelligence System</span>
-          </div>
-          <div className="flex items-center justify-center sm:justify-end gap-3 text-[11px]">
-            <span className="text-slate-400">
-              {isLiveDatabase ? (
-                <span className="text-emerald-400 font-medium">Cloud Firestore Connected</span>
-              ) : (
-                <span className="text-amber-400 font-medium">Connecting Database...</span>
-              )}
-            </span>
-          </div>
-        </div>
-      </div>
-
       {/* Main Navigation Bar */}
       <div className="app-container">
         <div className="flex items-center justify-between h-16 gap-6">

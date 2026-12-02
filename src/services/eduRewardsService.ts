@@ -147,25 +147,26 @@ export function subscribeEduLedger(
   const q = query(
     collection(db, 'edu_token_ledger'),
     where('uid', '==', uid),
-    orderBy('createdAt', 'desc'),
     limit(60)
   );
   return onSnapshot(
     q,
     (snap) => {
-      const items: EduLedgerTransaction[] = snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: data.id || d.id,
-          uid: data.uid || uid,
-          direction: data.direction === 'debit' ? 'debit' : 'credit',
-          amount: Number(data.amount || 0),
-          sourceType: data.sourceType,
-          sourceRefId: data.sourceRefId || '',
-          description: data.description || '',
-          createdAt: tsToIso(data.createdAt),
-        };
-      });
+      const items: EduLedgerTransaction[] = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: data.id || d.id,
+            uid: data.uid || uid,
+            direction: (data.direction === 'debit' ? 'debit' : 'credit') as 'credit' | 'debit',
+            amount: Number(data.amount || 0),
+            sourceType: data.sourceType,
+            sourceRefId: data.sourceRefId || '',
+            description: data.description || '',
+            createdAt: tsToIso(data.createdAt),
+          };
+        })
+        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       onChange(items);
     },
     (err) => {
@@ -213,22 +214,24 @@ export function subscribeUserCertificates(
   return onSnapshot(
     q,
     (snap) => {
-      const list: CourseCertificate[] = snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: data.id || d.id,
-          verificationCode: data.verificationCode || '',
-          uid: data.uid || uid,
-          recipientName: data.recipientName || '',
-          schoolName: data.schoolName || undefined,
-          courseId: data.courseId || '',
-          courseTitle: data.courseTitle || '',
-          track: data.track || '',
-          scorePercent: Number(data.scorePercent || 0),
-          issuedBy: data.issuedBy || 'EduSphere Nigeria Academy',
-          issuedAt: tsToIso(data.issuedAt),
-        };
-      });
+      const list: CourseCertificate[] = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: data.id || d.id,
+            verificationCode: data.verificationCode || '',
+            uid: data.uid || uid,
+            recipientName: data.recipientName || '',
+            schoolName: data.schoolName || undefined,
+            courseId: data.courseId || '',
+            courseTitle: data.courseTitle || '',
+            track: data.track || '',
+            scorePercent: Number(data.scorePercent || 0),
+            issuedBy: data.issuedBy || 'EduSphere Nigeria Academy',
+            issuedAt: tsToIso(data.issuedAt),
+          };
+        })
+        .sort((a, b) => (b.issuedAt || '').localeCompare(a.issuedAt || ''));
       onChange(list);
     },
     (err) => {
@@ -246,19 +249,21 @@ export function subscribeUserQuizAttempts(
   return onSnapshot(
     q,
     (snap) => {
-      const list: QuizAttemptRecord[] = snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: data.id || d.id,
-          uid: data.uid || uid,
-          quizId: data.quizId || '',
-          quizTitle: data.quizTitle || '',
-          scorePercent: Number(data.scorePercent || 0),
-          passed: Boolean(data.passed),
-          rewardEduAwarded: Number(data.rewardEduAwarded || 0),
-          completedAt: tsToIso(data.completedAt),
-        };
-      });
+      const list: QuizAttemptRecord[] = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: data.id || d.id,
+            uid: data.uid || uid,
+            quizId: data.quizId || '',
+            quizTitle: data.quizTitle || '',
+            scorePercent: Number(data.scorePercent || 0),
+            passed: Boolean(data.passed),
+            rewardEduAwarded: Number(data.rewardEduAwarded || 0),
+            completedAt: tsToIso(data.completedAt),
+          };
+        })
+        .sort((a, b) => (b.completedAt || '').localeCompare(a.completedAt || ''));
       onChange(list);
     },
     (err) => {
@@ -275,24 +280,25 @@ export function subscribeUserRedemptions(
   const q = query(
     collection(db, 'reward_redemptions'),
     where('uid', '==', uid),
-    orderBy('redeemedAt', 'desc'),
     limit(30)
   );
   return onSnapshot(
     q,
     (snap) => {
-      const list: RewardRedemption[] = snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: data.id || d.id,
-          uid: data.uid || uid,
-          rewardId: data.rewardId || '',
-          rewardTitle: data.rewardTitle || '',
-          costEdu: Number(data.costEdu || 0),
-          redemptionCode: data.redemptionCode || '',
-          redeemedAt: tsToIso(data.redeemedAt),
-        };
-      });
+      const list: RewardRedemption[] = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: data.id || d.id,
+            uid: data.uid || uid,
+            rewardId: data.rewardId || '',
+            rewardTitle: data.rewardTitle || '',
+            costEdu: Number(data.costEdu || 0),
+            redemptionCode: data.redemptionCode || '',
+            redeemedAt: tsToIso(data.redeemedAt),
+          };
+        })
+        .sort((a, b) => (b.redeemedAt || '').localeCompare(a.redeemedAt || ''));
       onChange(list);
     },
     (err) => {

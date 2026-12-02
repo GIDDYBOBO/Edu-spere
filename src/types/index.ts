@@ -354,6 +354,21 @@ export interface InstitutionChangeProposal {
   proposerUid: string;
   proposerName: string;
   proposerEmail: string;
+  officialTitle?: string;
+  officialEmail?: string;
+  officialPhone?: string;
+  domainMatched?: boolean;
+  isNewInstitution?: boolean;
+  verificationImageData?: string;
+  newInstitutionMeta?: {
+    state?: string;
+    level?: string;
+    ownership?: string;
+    accreditationBody?: string;
+    city?: string;
+    lga?: string;
+    acronym?: string;
+  };
   summary: string;
   proposedUpdates: Partial<Institution>;
   status: 'pending' | 'approved' | 'rejected';

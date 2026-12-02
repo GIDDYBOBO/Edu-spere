@@ -10,4 +10,5 @@ firebase-applet-config.json
 *service-account*.json
 *.pem
 *.key
-data/
+/data/
+!src/data/
