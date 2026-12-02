@@ -19,6 +19,11 @@ import {
   NEW_INSTITUTION_SUBMISSION_ID,
 } from '../services/firestoreInstitutionService';
 import { resolveImageUrl } from '../lib/media';
+import {
+  fetchAdminGateStatus,
+  setupAdminGatePasscode,
+  verifyAdminGatePasscode,
+} from '../services/adminAuthService';
 import { AdminIntelligenceTab } from './AdminIntelligenceTab';
 import {
   Institution,
@@ -59,6 +64,10 @@ import {
   UserCheck,
   FileCheck2,
   ExternalLink,
+  Lock,
+  KeyRound,
+  ShieldCheck,
+  ArrowLeft,
 } from 'lucide-react';
 
 type AdminTab =
@@ -116,7 +125,11 @@ export const AdminDashboard: React.FC = () => {
     resolveDataReport,
     currentUser,
     isAuthenticated,
-    setIsAuthModalOpen,
+    adminSession,
+    adminGateGoogleVerified,
+    beginAdminGateSignIn,
+    completeAdminGateSession,
+    lockAdminSession,
     setCurrentTab,
     isLiveDatabase,
     openInstitutionProfile,
@@ -127,8 +140,113 @@ export const AdminDashboard: React.FC = () => {
   const isInstitutionAdmin = currentUser.role === 'institution_admin';
   const isVerificationAdmin = currentUser.role === 'verification_admin';
   const isEditor = currentUser.role === 'editor';
-  // Strictly exclude institution_admin from the central master admin panel; they use the scoped registrar portal only.
   const isAuthorizedAdmin = isSuperAdmin || isVerificationAdmin || isEditor;
+
+  const hasUnlockedAdminGate =
+    Boolean(adminSession) &&
+    isAuthenticated &&
+    isAuthorizedAdmin &&
+    adminSession!.uid === currentUser.id &&
+    Date.now() < adminSession!.expiresAt;
+
+  // Two-layer Admin Verification Gate local UI state
+  const [gateSigningIn, setGateSigningIn] = useState(false);
+  const [gateStatusLoading, setGateStatusLoading] = useState(false);
+  const [gateMode, setGateMode] = useState<'env_configured' | 'claimed' | 'needs_setup' | null>(null);
+  const [gatePasscode, setGatePasscode] = useState('');
+  const [gateConfirmPasscode, setGateConfirmPasscode] = useState('');
+  const [gateSubmitting, setGateSubmitting] = useState(false);
+  const [gateError, setGateError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (hasUnlockedAdminGate || !adminGateGoogleVerified || !isAuthenticated || !isAuthorizedAdmin) {
+      setGateMode(null);
+      setGateStatusLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setGateStatusLoading(true);
+    setGateError(null);
+    fetchAdminGateStatus()
+      .then((res) => {
+        if (!cancelled) {
+          setGateMode(res.mode);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setGateError(err instanceof Error ? err.message : 'Unable to verify administrator status.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setGateStatusLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hasUnlockedAdminGate, adminGateGoogleVerified, isAuthenticated, isAuthorizedAdmin, currentUser.id]);
+
+  const handleAdminGateGoogleSignIn = async () => {
+    setGateError(null);
+    setGatePasscode('');
+    setGateConfirmPasscode('');
+    setGateSigningIn(true);
+    const res = await beginAdminGateSignIn();
+    setGateSigningIn(false);
+    if (!res.ok) {
+      setGateError(res.error || 'Administrator Google sign-in was denied or cancelled.');
+    }
+  };
+
+  const handleAdminGatePasscodeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setGateError(null);
+
+    if (gateMode === 'needs_setup') {
+      if (gatePasscode.trim().length < 8) {
+        setGateError('Passcode must be at least 8 characters long.');
+        return;
+      }
+      if (gatePasscode !== gateConfirmPasscode) {
+        setGateError('Passcode confirmation does not match.');
+        return;
+      }
+    } else if (!gatePasscode.trim()) {
+      setGateError('Please enter the Admin Security Passcode.');
+      return;
+    }
+
+    setGateSubmitting(true);
+    try {
+      const session =
+        gateMode === 'needs_setup'
+          ? await setupAdminGatePasscode(gatePasscode.trim())
+          : await verifyAdminGatePasscode(gatePasscode.trim());
+      setGatePasscode('');
+      setGateConfirmPasscode('');
+      completeAdminGateSession(session);
+      showToast('Central Admin Console unlocked for this session.', 'success');
+    } catch (err: any) {
+      if (err?.needsSetup) {
+        setGateMode('needs_setup');
+      }
+      setGateError(err instanceof Error ? err.message : 'Security passcode verification failed.');
+    } finally {
+      setGateSubmitting(false);
+    }
+  };
+
+  const handleLockAndExitAdmin = async () => {
+    setGatePasscode('');
+    setGateConfirmPasscode('');
+    setGateError(null);
+    await lockAdminSession({ signOutFirebase: true });
+    setCurrentTab('home');
+  };
 
   const assignedInstitution = isInstitutionAdmin && currentUser.institutionId
     ? institutions.find((i) => i.id === currentUser.institutionId) || null
@@ -177,10 +295,13 @@ export const AdminDashboard: React.FC = () => {
   };
 
   useEffect(() => {
-    if (isSuperAdmin) {
+    if (hasUnlockedAdminGate && isSuperAdmin) {
       void loadRegistrarAndProposalQueues();
+    } else {
+      setAccessRequests([]);
+      setChangeProposals([]);
     }
-  }, [isSuperAdmin, currentUser.id]);
+  }, [hasUnlockedAdminGate, isSuperAdmin, currentUser.id]);
 
   const pendingReqCount = accessRequests.filter(
     (r) => r.status === 'pending_review' || r.status === 'call_scheduled'
@@ -942,64 +1063,181 @@ export const AdminDashboard: React.FC = () => {
     setSchFormErrors({});
   };
 
-  if (!isAuthorizedAdmin) {
+  if (!hasUnlockedAdminGate) {
+    const showStep2Passcode =
+      adminGateGoogleVerified && isAuthenticated && isAuthorizedAdmin;
+
     return (
-      <div className="w-full py-10 sm:py-16">
-        <div className="max-w-xl mx-auto bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm text-center space-y-4">
-          <div className="w-14 h-14 rounded-full bg-red-50 text-red-600 flex items-center justify-center mx-auto">
-            <AlertTriangle className="w-7 h-7" />
-          </div>
-          <div className="space-y-1.5">
-            <h2 className="text-xl font-bold text-slate-900">
-              {isInstitutionAdmin
-                ? 'Scoped Institutional Portal Required'
-                : 'Restricted Administrative Area'}
-            </h2>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              {isInstitutionAdmin ? (
-                <>
-                  You are verified as a school registrar for{' '}
-                  <strong>{assignedInstitution?.name || 'your assigned institution'}</strong>. Central
-                  platform administration is restricted to master registry administrators. Use your
-                  dedicated school portal to stage updates for your institution only.
-                </>
-              ) : isAuthenticated ? (
-                <>
-                  Signed in as <strong>{currentUser.fullName}</strong> ({currentUser.email}). This
-                  section is strictly restricted to authorized central registry administrators.
-                </>
-              ) : (
-                <>
-                  This administrative console is strictly restricted to authorized central registry
-                  administrators.
-                </>
-              )}
+      <div className="min-h-[78vh] flex items-center justify-center py-10 px-4">
+        <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden">
+          <div className="bg-slate-900 px-6 py-5 text-white border-b border-slate-800 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-teal-400">
+                <Lock className="w-3.5 h-3.5" />
+                <span>Security Gate</span>
+              </span>
+              <span className="text-[11px] text-slate-400 font-mono">
+                {showStep2Passcode ? 'Step 2 of 2' : 'Step 1 of 2'}
+              </span>
+            </div>
+            <h1 className="text-lg font-bold tracking-tight">
+              Central Administration Verification
+            </h1>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Public website sessions are completely isolated from this console. Two-layer
+              administrator verification is required on every entry.
             </p>
           </div>
-          <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-2.5">
-            {isInstitutionAdmin ? (
-              <button
-                onClick={() => setCurrentTab('registrar_portal')}
-                className="w-full sm:w-auto px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-lg text-xs font-semibold transition-colors shadow-sm inline-flex items-center justify-center gap-1.5"
-              >
-                <Shield className="w-3.5 h-3.5" />
-                <span>Open School Update Form</span>
-              </button>
-            ) : (
-              <button
-                onClick={() => setIsAuthModalOpen(true)}
-                className="w-full sm:w-auto px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold transition-colors shadow-sm inline-flex items-center justify-center gap-1.5"
-              >
-                <LogIn className="w-3.5 h-3.5 text-teal-400" />
-                <span>{isAuthenticated ? 'Switch Google Account' : 'Sign In with Google'}</span>
-              </button>
+
+          <div className="p-6 space-y-5">
+            {gateError && (
+              <div className="bg-red-50 border border-red-200 text-red-800 rounded-xl p-3 text-xs flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <span>{gateError}</span>
+              </div>
             )}
-            <button
-              onClick={() => setCurrentTab('schools')}
-              className="w-full sm:w-auto px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition-colors"
-            >
-              Return to Public Registry
-            </button>
+
+            {!showStep2Passcode ? (
+              <div className="space-y-4">
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-1.5 text-xs text-slate-600">
+                  <div className="font-semibold text-slate-900 flex items-center gap-1.5">
+                    <Shield className="w-4 h-4 text-teal-700" />
+                    <span>Layer 1: Authorized Administrator Account</span>
+                  </div>
+                  <p className="leading-relaxed">
+                    Sign in explicitly with an authorized Super Admin, Verification Admin, or
+                    Editorial Google account. Standard student, parent, and public sessions are
+                    automatically cleared here.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleAdminGateGoogleSignIn}
+                  disabled={gateSigningIn}
+                  className="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold transition-colors shadow-sm flex items-center justify-center gap-2 disabled:opacity-60"
+                >
+                  {gateSigningIn ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-teal-400" />
+                  ) : (
+                    <LogIn className="w-4 h-4 text-teal-400" />
+                  )}
+                  <span>
+                    {gateSigningIn ? 'Verifying Administrator Account...' : 'Administrator Sign-In with Google'}
+                  </span>
+                </button>
+              </div>
+            ) : gateStatusLoading ? (
+              <div className="py-6 text-center space-y-2 text-xs text-slate-500">
+                <Loader2 className="w-5 h-5 animate-spin mx-auto text-teal-700" />
+                <p>Checking server security gate configuration...</p>
+              </div>
+            ) : (
+              <form onSubmit={handleAdminGatePasscodeSubmit} className="space-y-4">
+                <div className="bg-teal-50/70 border border-teal-200 rounded-xl p-3.5 text-xs space-y-1">
+                  <div className="flex items-center justify-between text-teal-900 font-semibold">
+                    <span className="inline-flex items-center gap-1.5">
+                      <ShieldCheck className="w-4 h-4 text-teal-700" />
+                      <span>Account Verified</span>
+                    </span>
+                    <span className="uppercase text-[10px] tracking-wider bg-teal-700 text-white px-2 py-0.5 rounded">
+                      {currentUser.role.replace('_', ' ')}
+                    </span>
+                  </div>
+                  <div className="font-mono text-[11px] text-teal-800 break-all">
+                    {currentUser.email}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
+                    <KeyRound className="w-4 h-4 text-slate-700" />
+                    <span>
+                      {gateMode === 'needs_setup'
+                        ? 'Layer 2: Create First-Run Admin Security Passcode'
+                        : 'Layer 2: Enter Admin Security Passcode'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    {gateMode === 'needs_setup'
+                      ? 'Set a dedicated server-side admin passcode (minimum 8 characters) to lock this console against unauthorized browser access.'
+                      : 'Enter the server-side security passcode to unlock administrative records and tools for this session.'}
+                  </p>
+                </div>
+
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      {gateMode === 'needs_setup' ? 'New Admin Passcode' : 'Admin Security Passcode'}
+                    </label>
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={gatePasscode}
+                      onChange={(e) => setGatePasscode(e.target.value)}
+                      placeholder="Enter passcode..."
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-teal-600"
+                      required
+                    />
+                  </div>
+
+                  {gateMode === 'needs_setup' && (
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Confirm Admin Passcode
+                      </label>
+                      <input
+                        type="password"
+                        autoComplete="off"
+                        value={gateConfirmPasscode}
+                        onChange={(e) => setGateConfirmPasscode(e.target.value)}
+                        placeholder="Re-enter passcode..."
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-teal-600"
+                        required
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={gateSubmitting}
+                  className="w-full py-2.5 px-4 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-semibold transition-colors shadow-sm flex items-center justify-center gap-2 disabled:opacity-60"
+                >
+                  {gateSubmitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <KeyRound className="w-4 h-4" />
+                  )}
+                  <span>
+                    {gateSubmitting
+                      ? 'Verifying...'
+                      : gateMode === 'needs_setup'
+                        ? 'Save Passcode & Unlock Console'
+                        : 'Unlock Admin Console'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void lockAdminSession({ signOutFirebase: true })}
+                  className="w-full py-2 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium transition-colors"
+                >
+                  Sign Out / Switch Google Account
+                </button>
+              </form>
+            )}
+
+            <div className="pt-3 border-t border-slate-100 flex justify-center">
+              <button
+                type="button"
+                onClick={handleLockAndExitAdmin}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-900 transition-colors"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Return to Public Website</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -1096,10 +1334,11 @@ export const AdminDashboard: React.FC = () => {
               </button>
             )}
             <button
-              onClick={() => setIsAuthModalOpen(true)}
-              className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-lg border border-slate-700 transition-colors"
+              onClick={handleLockAndExitAdmin}
+              className="px-3.5 py-2 bg-red-600/90 hover:bg-red-600 text-white text-xs font-semibold rounded-lg border border-red-500 transition-colors flex items-center gap-1.5"
             >
-              Account / Sign Out
+              <Lock className="w-3.5 h-3.5" />
+              <span>Lock &amp; Exit Admin</span>
             </button>
           </div>
         </div>

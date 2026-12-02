@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import {
   Institution,
   NewsArticle,
@@ -17,6 +17,7 @@ import {
   VerificationRecord,
   EduWallet,
   CourseCertificate,
+  AdminSession,
 } from '../types';
 import {
   subscribeEduWallet,
@@ -58,6 +59,7 @@ import {
   ensureBaselineInstitutionInFirestore,
 } from '../services/firestoreInstitutionService';
 import { getInstitutionCompleteness } from '../services/institutionService';
+import { setIntelligenceAdminSessionToken } from '../services/intelligenceService';
 
 export type NavigationTab =
   | 'home'
@@ -177,6 +179,11 @@ interface AppContextType {
   setIsAuthModalOpen: (open: boolean) => void;
   signInWithGoogle: () => Promise<boolean>;
   logoutUser: () => Promise<void>;
+  adminSession: AdminSession | null;
+  adminGateGoogleVerified: boolean;
+  beginAdminGateSignIn: () => Promise<{ ok: boolean; error?: string; role?: UserRole; email?: string }>;
+  completeAdminGateSession: (session: AdminSession) => void;
+  lockAdminSession: (options?: { signOutFirebase?: boolean }) => Promise<void>;
   saveUserProfile: (updates: {
     fullName: string;
     academicStatus: UserProfile['academicStatus'];
@@ -226,7 +233,7 @@ const INITIAL_REPORTS_DATA: DataReport[] = [
   },
 ];
 
-const STAFF_ROLES: UserRole[] = ['super_admin', 'institution_admin', 'verification_admin', 'editor'];
+const CENTRAL_ADMIN_ROLES: UserRole[] = ['super_admin', 'verification_admin', 'editor'];
 
 const TAB_TO_PATH: Record<Exclude<NavigationTab, 'admin'>, string> = {
   home: '/',
@@ -349,6 +356,87 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [eduWallet, setEduWallet] = useState<EduWallet | null>(null);
   const [userCertificates, setUserCertificates] = useState<CourseCertificate[]>([]);
 
+  // Strict In-Memory Central Admin Gate State (NEVER stored in localStorage/sessionStorage)
+  const [adminSession, setAdminSession] = useState<AdminSession | null>(null);
+  const [adminGateGoogleVerified, setAdminGateGoogleVerified] = useState<boolean>(false);
+  const currentTabRef = useRef<NavigationTab>(initialRoute.tab);
+  const adminSessionRef = useRef<AdminSession | null>(null);
+  const adminGateAuthFlowRef = useRef<boolean>(false);
+  const adminGateGoogleVerifiedRef = useRef<boolean>(false);
+
+  const clearAdminGateMemoryOnly = useCallback(() => {
+    adminSessionRef.current = null;
+    adminGateAuthFlowRef.current = false;
+    adminGateGoogleVerifiedRef.current = false;
+    setAdminSession(null);
+    setAdminGateGoogleVerified(false);
+    setIntelligenceAdminSessionToken(null);
+    setUsersList([]);
+    setRoleInvites([]);
+    setAuditLogs([]);
+  }, []);
+
+  const resetToPublicGuestState = useCallback(() => {
+    setCurrentUser(GUEST_USER);
+    setIsAuthenticated(false);
+    setWatchlist([]);
+    setWatchlistDrawerOpen(false);
+    setIsAuthModalOpen(false);
+    clearAdminGateMemoryOnly();
+  }, [clearAdminGateMemoryOnly]);
+
+  const lockAdminSession = useCallback(
+    async (options?: { signOutFirebase?: boolean }) => {
+      clearAdminGateMemoryOnly();
+      if (options?.signOutFirebase !== false) {
+        try {
+          if (auth?.currentUser) {
+            await signOut(auth);
+          }
+        } catch {
+          // ignore sign-out error
+        }
+        setCurrentUser(GUEST_USER);
+        setIsAuthenticated(false);
+        setWatchlist([]);
+        setWatchlistDrawerOpen(false);
+      }
+    },
+    [clearAdminGateMemoryOnly]
+  );
+
+  const handleTabIsolationTransition = useCallback(
+    (prevTab: NavigationTab, nextTab: NavigationTab) => {
+      currentTabRef.current = nextTab;
+
+      // Entering /#prince from any public route: never inherit a public user login session!
+      if (nextTab === 'admin' && prevTab !== 'admin') {
+        clearAdminGateMemoryOnly();
+        setCurrentUser(GUEST_USER);
+        setIsAuthenticated(false);
+        setWatchlist([]);
+        setWatchlistDrawerOpen(false);
+        setIsAuthModalOpen(false);
+        if (auth?.currentUser) {
+          void signOut(auth).catch(() => {});
+        }
+        return;
+      }
+
+      // Leaving /#prince back to public site: immediately lock admin session & clear staff credentials
+      if (prevTab === 'admin' && nextTab !== 'admin') {
+        clearAdminGateMemoryOnly();
+        setCurrentUser(GUEST_USER);
+        setIsAuthenticated(false);
+        setWatchlist([]);
+        if (auth?.currentUser) {
+          void signOut(auth).catch(() => {});
+        }
+      }
+    },
+    [clearAdminGateMemoryOnly]
+  );
+
   // Publicly visible institutions ONLY (published & not archived)
   const publicInstitutions = useMemo(
     () =>
@@ -358,57 +446,93 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [institutions]
   );
 
-  // Subscribe to Firebase Auth State
+  // Subscribe to Firebase Auth State (isolated from /#prince unless explicitly authenticated via Admin Gate)
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
-      setCurrentUser(GUEST_USER);
-      setIsAuthenticated(false);
-      setWatchlist([]);
-      setUsersList([]);
-      setRoleInvites([]);
-      setAuditLogs([]);
+      resetToPublicGuestState();
       setIsAuthReady(true);
       return;
     }
 
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) {
-        setCurrentUser(GUEST_USER);
-        setIsAuthenticated(false);
-        setWatchlist([]);
-        setUsersList([]);
-        setRoleInvites([]);
-        setAuditLogs([]);
+        resetToPublicGuestState();
+        setIsAuthReady(true);
+        return;
+      }
+
+      // CRITICAL ISOLATION: On the /#prince route, NEVER inherit a public site Firebase session.
+      const hasValidSession =
+        Boolean(adminSessionRef.current) &&
+        adminSessionRef.current!.uid === fbUser.uid &&
+        Date.now() < adminSessionRef.current!.expiresAt;
+      const inExplicitAdminGateSignIn =
+        adminGateAuthFlowRef.current || adminGateGoogleVerifiedRef.current;
+
+      if (currentTabRef.current === 'admin' && !hasValidSession && !inExplicitAdminGateSignIn) {
+        try {
+          await signOut(auth);
+        } catch {
+          // ignore
+        }
+        resetToPublicGuestState();
         setIsAuthReady(true);
         return;
       }
 
       try {
         const synced = await syncGoogleUserProfile(fbUser);
+
+        if (currentTabRef.current === 'admin' && !CENTRAL_ADMIN_ROLES.includes(synced.role)) {
+          try {
+            await signOut(auth);
+          } catch {
+            // ignore
+          }
+          resetToPublicGuestState();
+          setIsAuthReady(true);
+          return;
+        }
+
         setCurrentUser(synced);
         setIsAuthenticated(true);
         setWatchlist(synced.savedInstitutionIds || []);
       } catch (err) {
         console.error('Auth profile sync error:', err);
-        setCurrentUser({
-          id: fbUser.uid,
-          fullName: fbUser.displayName || fbUser.email || 'Authenticated User',
-          email: fbUser.email || '',
-          role: 'student',
-          savedInstitutionIds: [],
-        });
-        setIsAuthenticated(true);
+        if (currentTabRef.current === 'admin') {
+          try {
+            await signOut(auth);
+          } catch {
+            // ignore
+          }
+          resetToPublicGuestState();
+        } else {
+          setCurrentUser({
+            id: fbUser.uid,
+            fullName: fbUser.displayName || fbUser.email || 'Authenticated User',
+            email: fbUser.email || '',
+            role: 'student',
+            savedInstitutionIds: [],
+          });
+          setIsAuthenticated(true);
+        }
       } finally {
         setIsAuthReady(true);
       }
     });
 
     return () => unsubscribe();
-  }, []);
+  }, [resetToPublicGuestState]);
 
-  // Subscribe to Phase 2 Edu Wallet & User Certificates when signed in
+  // Subscribe to Phase 2 Edu Wallet & User Certificates when signed in on public member pages
   useEffect(() => {
-    if (!isAuthReady || !isAuthenticated || !currentUser.id || currentUser.id === 'guest-visitor') {
+    if (
+      !isAuthReady ||
+      !isAuthenticated ||
+      currentTab === 'admin' ||
+      !currentUser.id ||
+      currentUser.id === 'guest-visitor'
+    ) {
       setEduWallet(null);
       setUserCertificates([]);
       return;
@@ -421,9 +545,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       unsubWallet();
       unsubCerts();
     };
-  }, [isAuthReady, isAuthenticated, currentUser.id]);
+  }, [isAuthReady, isAuthenticated, currentTab, currentUser.id]);
 
-  // Merge 705+ Nigerian baseline institutions with live Cloud Firestore records
+  // Merge baseline Nigerian institutions with live Cloud Firestore records
   const refreshInstitutions = useCallback(async () => {
     if (!isAuthReady) return;
     if (!isFirebaseConfigured || !db) {
@@ -439,11 +563,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setIsLoadingInstitutions(true);
     setDbError(null);
     try {
-      const isStaff = isAuthenticated && STAFF_ROLES.includes(currentUser.role);
+      const hasUnlockedAdmin =
+        currentTab === 'admin' &&
+        isAuthenticated &&
+        Boolean(adminSession) &&
+        adminSession!.uid === currentUser.id &&
+        Date.now() < adminSession!.expiresAt &&
+        CENTRAL_ADMIN_ROLES.includes(currentUser.role);
 
-      const rows = isStaff
-        ? await fetchAllInstitutionsForAdminFromFirestore()
-        : await fetchPublishedInstitutionsFromFirestore();
+      const isScopedRegistrar =
+        currentTab === 'registrar_portal' &&
+        isAuthenticated &&
+        currentUser.role === 'institution_admin';
+
+      const rows =
+        hasUnlockedAdmin || isScopedRegistrar
+          ? await fetchAllInstitutionsForAdminFromFirestore()
+          : await fetchPublishedInstitutionsFromFirestore();
 
       const mergedById = new Map<string, Institution>();
       const slugToId = new Map<string, string>();
@@ -467,10 +603,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setInstitutions(combined);
 
       if (
-        isAuthenticated &&
-        (currentUser.role === 'super_admin' ||
-          currentUser.role === 'verification_admin' ||
-          currentUser.role === 'institution_admin')
+        hasUnlockedAdmin &&
+        (currentUser.role === 'super_admin' || currentUser.role === 'verification_admin')
       ) {
         const logs = await fetchAuditLogsFromFirestore();
         setAuditLogs(logs);
@@ -478,20 +612,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setAuditLogs([]);
       }
 
-      if (isAuthenticated && currentUser.role === 'super_admin') {
+      if (hasUnlockedAdmin && currentUser.role === 'super_admin') {
         const [uList, invList] = await Promise.all([
           listUsersFromFirestore(),
           listRoleInvitesFromFirestore(),
         ]);
         setUsersList(uList);
         setRoleInvites(invList);
+      } else {
+        setUsersList([]);
+        setRoleInvites([]);
       }
     } catch (err) {
       setDbError(extractReadableFirestoreError(err));
     } finally {
       setIsLoadingInstitutions(false);
     }
-  }, [isAuthReady, isAuthenticated, currentUser.role]);
+  }, [isAuthReady, isAuthenticated, currentUser.role, currentUser.id, currentTab, adminSession]);
 
   useEffect(() => {
     refreshInstitutions();
@@ -505,6 +642,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const handleRouteSync = () => {
       const route = parseCurrentRoute();
+      const prevTab = currentTabRef.current;
+      if (prevTab !== route.tab) {
+        handleTabIsolationTransition(prevTab, route.tab);
+      }
       setCurrentTabState(route.tab);
       setSelectedInstitutionIdState(route.instId);
       if (route.fromLegacyHash) {
@@ -518,7 +659,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       window.removeEventListener('popstate', handleRouteSync);
       window.removeEventListener('hashchange', handleRouteSync);
     };
-  }, []);
+  }, [handleTabIsolationTransition]);
 
   const showToast = (message: string, type: 'success' | 'info' | 'warning' = 'success') => {
     const id = Math.random().toString(36).substring(2, 9);
@@ -536,6 +677,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const setCurrentTab = (tab: NavigationTab) => {
+    const prevTab = currentTabRef.current;
+    if (prevTab !== tab) {
+      handleTabIsolationTransition(prevTab, tab);
+    }
     setSelectedInstitutionIdState(null);
     setCurrentTabState(tab);
     if (tab !== 'admin') {
@@ -548,6 +693,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (id === null && selectedInstitutionId === null) {
       return;
     }
+    if (id && currentTabRef.current === 'admin') {
+      handleTabIsolationTransition('admin', 'schools');
+      setCurrentTabState('schools');
+    }
     setSelectedInstitutionIdState(id);
     if (id) {
       pushCleanPath(`/school/${encodeURIComponent(id)}`);
@@ -557,6 +706,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const openInstitutionProfile = (idOrSlug: string) => {
+    if (currentTabRef.current === 'admin') {
+      handleTabIsolationTransition('admin', 'schools');
+      setCurrentTabState('schools');
+    }
     const matched = institutions.find((i) => i.id === idOrSlug || i.slug === idOrSlug);
     const target = matched?.slug || idOrSlug;
     setSelectedInstitutionIdState(target);
@@ -605,12 +758,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const fetchInstitutionBySlugOrId = useCallback(
     async (slugOrId: string): Promise<Institution | null> => {
-      const isStaff = isAuthenticated && STAFF_ROLES.includes(currentUser.role);
-      const fromDb = await fetchInstitutionBySlugOrIdFromFirestore(slugOrId, isStaff);
+      const canReadAdminInst =
+        currentTab === 'admin' &&
+        isAuthenticated &&
+        Boolean(adminSession) &&
+        adminSession!.uid === currentUser.id &&
+        Date.now() < adminSession!.expiresAt &&
+        CENTRAL_ADMIN_ROLES.includes(currentUser.role);
+      const fromDb = await fetchInstitutionBySlugOrIdFromFirestore(slugOrId, canReadAdminInst);
       if (fromDb) return fromDb;
       return INITIAL_INSTITUTIONS.find((i) => i.id === slugOrId || i.slug === slugOrId) || null;
     },
-    [isAuthenticated, currentUser.role]
+    [isAuthenticated, currentUser.role, currentUser.id, currentTab, adminSession]
   );
 
   const loadVerificationHistory = useCallback(async (institutionId: string): Promise<VerificationRecord[]> => {
@@ -1137,9 +1296,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setCurrentUser(profile);
         setIsAuthenticated(true);
         setWatchlist(profile.savedInstitutionIds || []);
-        showToast(
-          `Signed in as ${profile.fullName}.`
-        );
+        showToast(`Signed in as ${profile.fullName}.`);
         return true;
       }
       return false;
@@ -1150,20 +1307,75 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const logoutUser = async () => {
-    try {
-      if (auth) {
-        await signOut(auth);
-      }
-    } catch {
-      // ignore
+  const beginAdminGateSignIn = async (): Promise<{
+    ok: boolean;
+    error?: string;
+    role?: UserRole;
+    email?: string;
+  }> => {
+    if (!isFirebaseConfigured || !auth) {
+      return {
+        ok: false,
+        error: firebaseInitError || 'Firebase authentication is not configured.',
+      };
     }
-    setCurrentUser(GUEST_USER);
-    setIsAuthenticated(false);
-    setWatchlist([]);
-    setAuditLogs([]);
-    setUsersList([]);
-    setRoleInvites([]);
+
+    adminGateAuthFlowRef.current = true;
+    try {
+      if (auth.currentUser) {
+        await signOut(auth).catch(() => {});
+      }
+      clearAdminGateMemoryOnly();
+
+      const adminProvider = new GoogleAuthProvider();
+      adminProvider.setCustomParameters({ prompt: 'select_account' });
+      const result = await signInWithPopup(auth, adminProvider);
+
+      if (!result.user) {
+        adminGateAuthFlowRef.current = false;
+        return { ok: false, error: 'Google sign-in did not return an account.' };
+      }
+
+      const profile = await syncGoogleUserProfile(result.user);
+      if (!CENTRAL_ADMIN_ROLES.includes(profile.role)) {
+        await signOut(auth).catch(() => {});
+        resetToPublicGuestState();
+        return {
+          ok: false,
+          error:
+            'Access Denied: This Google account does not hold central administrative privileges.',
+        };
+      }
+
+      adminGateGoogleVerifiedRef.current = true;
+      adminGateAuthFlowRef.current = false;
+      setAdminGateGoogleVerified(true);
+      setCurrentUser(profile);
+      setIsAuthenticated(true);
+      setWatchlist(profile.savedInstitutionIds || []);
+      return { ok: true, role: profile.role, email: profile.email };
+    } catch (err: any) {
+      adminGateAuthFlowRef.current = false;
+      adminGateGoogleVerifiedRef.current = false;
+      setAdminGateGoogleVerified(false);
+      return {
+        ok: false,
+        error: err?.message || 'Administrator Google sign-in was cancelled or blocked.',
+      };
+    }
+  };
+
+  const completeAdminGateSession = useCallback((session: AdminSession) => {
+    adminSessionRef.current = session;
+    adminGateGoogleVerifiedRef.current = true;
+    adminGateAuthFlowRef.current = false;
+    setAdminSession(session);
+    setAdminGateGoogleVerified(true);
+    setIntelligenceAdminSessionToken(session.token);
+  }, []);
+
+  const logoutUser = async () => {
+    await lockAdminSession({ signOutFirebase: true });
     showToast('Signed out cleanly.', 'info');
   };
 
@@ -1235,6 +1447,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setIsAuthModalOpen,
         signInWithGoogle,
         logoutUser,
+        adminSession,
+        adminGateGoogleVerified,
+        beginAdminGateSignIn,
+        completeAdminGateSession,
+        lockAdminSession,
         saveUserProfile,
         eduWallet,
         userCertificates,

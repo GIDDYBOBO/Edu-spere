@@ -103,8 +103,8 @@ const MainContent: React.FC = () => {
         </div>
       )}
 
-      {/* Top Header */}
-      <Header />
+      {/* Top Header (strictly hidden on isolated Admin Gate / Console) */}
+      {currentTab !== 'admin' && <Header />}
 
       {/* Primary Main Viewport */}
       <main className="flex-1 w-full">
@@ -113,11 +113,11 @@ const MainContent: React.FC = () => {
         </div>
       </main>
 
-      {/* Bottom Footer */}
-      <Footer />
+      {/* Bottom Footer (strictly hidden on isolated Admin Gate / Console) */}
+      {currentTab !== 'admin' && <Footer />}
 
-      {/* Floating Quick Watchlist Drawer Toggle (Only visible when signed in with items) */}
-      {isAuthenticated && watchlist.length > 0 && (
+      {/* Floating Quick Watchlist Drawer Toggle (Only visible when signed in on public pages with items) */}
+      {currentTab !== 'admin' && isAuthenticated && watchlist.length > 0 && (
         <button
           onClick={() => setWatchlistDrawerOpen(true)}
           className="fixed bottom-6 left-6 z-40 bg-teal-800 hover:bg-teal-700 text-white px-3.5 py-2 rounded-full shadow-xl flex items-center gap-2 text-xs font-semibold border border-teal-600 transition-transform hover:scale-105"
@@ -131,7 +131,7 @@ const MainContent: React.FC = () => {
       )}
 
       {/* Watchlist Modal / Drawer */}
-      {isAuthenticated && watchlistDrawerOpen && (
+      {currentTab !== 'admin' && isAuthenticated && watchlistDrawerOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 space-y-4 max-h-[85vh] flex flex-col">
             <div className="flex justify-between items-center border-b border-slate-200 pb-3">

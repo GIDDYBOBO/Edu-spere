@@ -55,14 +55,24 @@ export interface AdminIntelligenceOverviewResponse {
   log?: IntelligenceSyncLog;
 }
 
+let activeAdminSessionToken: string | null = null;
+
+export function setIntelligenceAdminSessionToken(token: string | null): void {
+  activeAdminSessionToken = token;
+}
+
 async function getBearerHeaders(): Promise<Record<string, string>> {
   const user = auth?.currentUser;
   if (!user) {
-    throw new Error('Sign in with an authorized Google Super Admin or Editor account first.');
+    throw new Error('Sign in through the Central Admin Gate first.');
+  }
+  if (!activeAdminSessionToken) {
+    throw new Error('Admin security gate verification is required.');
   }
   const token = await user.getIdToken();
   return {
     Authorization: `Bearer ${token}`,
+    'X-Admin-Session': activeAdminSessionToken,
     'Content-Type': 'application/json',
   };
 }

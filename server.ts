@@ -7,6 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { intelligenceEngine } from './server/intelligenceEngine.ts';
 import { requireIntelligenceAdmin } from './server/intelligenceAuth.ts';
+import {
+  handleAdminAuthSetup,
+  handleAdminAuthStatus,
+  handleAdminAuthVerify,
+} from './server/adminSecurity.ts';
 import type {
   EducationIntelligenceCategory,
   IntelligenceArticle,
@@ -447,6 +452,13 @@ async function startServer() {
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true, model: MODEL_NAME });
   });
+
+  // ------------------------------------------------------------------
+  // CENTRAL ADMIN SECURITY GATE ROUTES (TWO-LAYER VERIFICATION)
+  // ------------------------------------------------------------------
+  app.get('/api/admin-auth/status', handleAdminAuthStatus);
+  app.post('/api/admin-auth/setup', handleAdminAuthSetup);
+  app.post('/api/admin-auth/verify', handleAdminAuthVerify);
 
   app.get('/api/scholarships/live', async (req: Request, res: Response) => {
     const forceRefresh = req.query.refresh === 'true';

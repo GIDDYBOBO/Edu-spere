@@ -787,3 +787,12 @@ export interface IntelligenceOverviewStats {
   gemini_classifier_configured: boolean;
   firestore_server_iam_note: string;
 }
+
+export interface AdminSession {
+  token: string;
+  uid: string;
+  email: string;
+  role: UserRole;
+  expiresAt: number;
+}
+

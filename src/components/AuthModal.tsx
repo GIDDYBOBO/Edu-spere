@@ -17,7 +17,7 @@ export const AuthModal: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  if (!isAuthModalOpen) return null;
+  if (!isAuthModalOpen || currentTab === 'admin') return null;
 
   const handleGoogleLogin = async () => {
     setErrorMsg('');
@@ -26,9 +26,7 @@ export const AuthModal: React.FC = () => {
     setSubmitting(false);
     if (ok) {
       setIsAuthModalOpen(false);
-      if (currentTab !== 'admin') {
-        setCurrentTab('dashboard');
-      }
+      setCurrentTab('dashboard');
     } else {
       setErrorMsg('Google sign-in could not be completed. Please allow popups for this site and select a valid Google account.');
     }

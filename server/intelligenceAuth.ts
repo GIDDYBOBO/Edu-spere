@@ -4,12 +4,14 @@ import { fileURLToPath } from 'node:url';
 import type { Request, Response, NextFunction } from 'express';
 import { initializeApp, getApps, getApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
+import { verifyAdminSessionToken } from './adminSecurity.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const BOOTSTRAP_SUPER_ADMIN_EMAIL = 'oluwatg@gmail.com';
-const ALLOWED_ADMIN_ROLES = new Set(['super_admin', 'editor']);
+export const ALLOWED_INTELLIGENCE_ROLES = new Set(['super_admin', 'editor']);
+export const ALL_CENTRAL_ADMIN_ROLES = new Set(['super_admin', 'verification_admin', 'editor']);
 
 interface FirebaseConfigFile {
   projectId?: string;
@@ -46,6 +48,19 @@ export interface AuthenticatedAdminCaller {
   email: string;
   role: string;
 }
+
+export type AdminAuthVerificationFailure = {
+  ok: false;
+  status: number;
+  error: string;
+};
+
+export type AdminAuthVerificationResult =
+  | {
+      ok: true;
+      caller: AuthenticatedAdminCaller;
+    }
+  | AdminAuthVerificationFailure;
 
 declare global {
   namespace Express {
@@ -90,30 +105,31 @@ async function fetchUserRoleViaCallerToken(
   }
 }
 
-export async function requireIntelligenceAdmin(
+export async function verifyFirebaseAdminCaller(
   req: Request,
-  res: Response,
-  next: NextFunction
-): Promise<void> {
+  allowedRoles: Set<string> = ALL_CENTRAL_ADMIN_ROLES
+): Promise<AdminAuthVerificationResult> {
   const authHeader = String(req.headers.authorization || '');
   if (!authHeader.startsWith('Bearer ')) {
-    res.status(401).json({
+    return {
       ok: false,
-      error: 'Authentication required. Please sign in as a Super Admin or Editorial staff member.',
-    });
-    return;
+      status: 401,
+      error: 'Authentication required. Please sign in through the Central Admin Gate.',
+    };
   }
 
   const token = authHeader.slice('Bearer '.length).trim();
   if (!token) {
-    res.status(401).json({ ok: false, error: 'Missing bearer authentication token.' });
-    return;
+    return { ok: false, status: 401, error: 'Missing bearer authentication token.' };
   }
 
   const adminHandle = getFirebaseAdminAuth();
   if (!adminHandle) {
-    res.status(503).json({ ok: false, error: 'Firebase authentication verification is not configured.' });
-    return;
+    return {
+      ok: false,
+      status: 503,
+      error: 'Firebase authentication verification is not configured.',
+    };
   }
 
   try {
@@ -123,17 +139,25 @@ export async function requireIntelligenceAdmin(
     const emailVerified = decoded.email_verified === true;
 
     if (!emailVerified) {
-      res.status(403).json({
+      return {
         ok: false,
-        error: 'Verified Google email address is required for Education Intelligence administration.',
-      });
-      return;
+        status: 403,
+        error: 'Verified Google email address is required for central administrative access.',
+      };
     }
 
     if (email === BOOTSTRAP_SUPER_ADMIN_EMAIL) {
-      req.adminCaller = { uid: decoded.uid, email, role: 'super_admin' };
-      next();
-      return;
+      if (!allowedRoles.has('super_admin')) {
+        return {
+          ok: false,
+          status: 403,
+          error: 'Forbidden: Account role is not permitted for this endpoint.',
+        };
+      }
+      return {
+        ok: true,
+        caller: { uid: decoded.uid, email, role: 'super_admin' },
+      };
     }
 
     const dbId = adminHandle.cfg.firestoreDatabaseId || '(default)';
@@ -144,20 +168,54 @@ export async function requireIntelligenceAdmin(
       token
     );
 
-    if (!role || !ALLOWED_ADMIN_ROLES.has(role)) {
-      res.status(403).json({
+    if (!role || !allowedRoles.has(role)) {
+      return {
         ok: false,
-        error: 'Forbidden: Only Super Administrators or Editorial Staff can manage Education Intelligence.',
-      });
-      return;
+        status: 403,
+        error: 'Forbidden: Only authorized central administrators can access this console.',
+      };
     }
 
-    req.adminCaller = { uid: decoded.uid, email, role };
-    next();
+    return {
+      ok: true,
+      caller: { uid: decoded.uid, email, role },
+    };
   } catch {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Invalid or expired authentication token. Please sign in again.',
+    };
+  }
+}
+
+export async function requireIntelligenceAdmin(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  const authResult = await verifyFirebaseAdminCaller(req, ALLOWED_INTELLIGENCE_ROLES);
+  if (!authResult.ok) {
+    res.status(authResult.status).json({
+      ok: false,
+      error: authResult.error,
+    });
+    return;
+  }
+
+  const rawAdminSession = req.headers['x-admin-session'];
+  const adminSessionToken = Array.isArray(rawAdminSession)
+    ? rawAdminSession[0]
+    : rawAdminSession;
+  const gateCheck = verifyAdminSessionToken(adminSessionToken, authResult.caller.uid);
+  if (!gateCheck.ok) {
     res.status(401).json({
       ok: false,
-      error: 'Invalid or expired authentication token. Please sign in again.',
+      error: gateCheck.reason,
     });
+    return;
   }
+
+  req.adminCaller = authResult.caller;
+  next();
 }
