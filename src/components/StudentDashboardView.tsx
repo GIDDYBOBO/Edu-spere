@@ -13,6 +13,7 @@ import {
   subscribeUserQuizAttempts,
   redeemRewardInFirestore,
 } from '../services/eduRewardsService';
+import { MeIdentitySection } from './MeIdentitySection';
 import { MEDIA_ASSETS } from '../lib/media';
 import {
   LayoutDashboard,
@@ -981,6 +982,9 @@ export const StudentDashboardView: React.FC = () => {
                     </div>
                   </div>
                 </section>
+
+                {/* ME Pass & Digital Identity Integration (Meta Earth Testnet) */}
+                <MeIdentitySection compact />
 
                 {/* Bottom Row: Top Rewards + Join Our Community + Need Help */}
                 <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">

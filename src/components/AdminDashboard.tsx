@@ -25,6 +25,7 @@ import {
   verifyAdminGatePasscode,
 } from '../services/adminAuthService';
 import { AdminIntelligenceTab } from './AdminIntelligenceTab';
+import { AdminMeNetworkSection } from './AdminMeNetworkSection';
 import {
   Institution,
   InstitutionCategory,
@@ -78,6 +79,7 @@ type AdminTab =
   | 'admissions'
   | 'news'
   | 'intelligence'
+  | 'me_network'
   | 'scholarships'
   | 'reports'
   | 'users'
@@ -320,6 +322,7 @@ export const AdminDashboard: React.FC = () => {
     { id: 'admissions', label: 'Admission Cut-offs', allowed: isSuperAdmin },
     { id: 'news', label: `Education News (${news.length})`, allowed: isSuperAdmin || isEditor },
     { id: 'intelligence', label: 'Education Intelligence', allowed: isSuperAdmin || isEditor },
+    { id: 'me_network', label: 'ME Network', allowed: isSuperAdmin || isVerificationAdmin || isEditor },
     { id: 'scholarships', label: `Scholarships (${scholarships.length})`, allowed: isSuperAdmin || isEditor },
     { id: 'reports', label: `Data Reports (${pendingReportsCount} open)`, allowed: isSuperAdmin || isEditor },
     { id: 'users', label: 'User Roles & RBAC', allowed: isSuperAdmin },
@@ -1434,6 +1437,8 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            <AdminMeNetworkSection />
           </div>
         )}
 
@@ -2197,6 +2202,11 @@ export const AdminDashboard: React.FC = () => {
         {/* TAB 5B: AUTOMATED EDUCATION INTELLIGENCE CENTRE */}
         {effectiveTab === 'intelligence' && (isSuperAdmin || isEditor) && (
           <AdminIntelligenceTab showToast={showToast} />
+        )}
+
+        {/* TAB 5C: META EARTH (ME) NETWORK STATUS & WALLET SESSIONS */}
+        {effectiveTab === 'me_network' && (isSuperAdmin || isVerificationAdmin || isEditor) && (
+          <AdminMeNetworkSection />
         )}
 
         {/* TAB 6: SCHOLARSHIPS MANAGEMENT */}

@@ -6,12 +6,42 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { intelligenceEngine } from './server/intelligenceEngine.ts';
-import { requireIntelligenceAdmin } from './server/intelligenceAuth.ts';
+import {
+  requireCentralAdmin,
+  requireIntelligenceAdmin,
+  verifyFirebasePublicUser,
+} from './server/intelligenceAuth.ts';
 import {
   handleAdminAuthSetup,
   handleAdminAuthStatus,
   handleAdminAuthVerify,
 } from './server/adminSecurity.ts';
+import {
+  checkRateLimit,
+  createWalletChallenge,
+  disconnectWalletForUid,
+  getMeAddressTransactions,
+  getMeAdminNetworkOverview,
+  getMeNetworkStatus,
+  getMePassOAuthConfigStatus,
+  getMePublicBalances,
+  getWalletSessionForUid,
+  lookupMeIdByAddress,
+  lookupMeIdByDid,
+  verifyMeTransactionHash,
+  verifyWalletChallengeAndConnect,
+  type WalletConnectionType,
+} from './server/meNetwork.ts';
+import {
+  buildValidatedRewardClaimPreview,
+  getRewardRegistryConfigStatus,
+  verifyOnChainRewardClaim,
+  type RewardActivityKind,
+} from './server/rewardRegistry.ts';
+import {
+  submitAndAttestLearningAssessment,
+  type LearningAssessmentType,
+} from './server/learningAttestation.ts';
 import type {
   EducationIntelligenceCategory,
   IntelligenceArticle,
@@ -679,6 +709,455 @@ async function startServer() {
       }
     }
   );
+
+  // ------------------------------------------------------------------
+  // META EARTH (ME) NETWORK, ME PASS & ME ID VERIFICATION ROUTES
+  // ------------------------------------------------------------------
+
+  app.get('/api/me/network/status', async (req: Request, res: Response) => {
+    const ipKey = `me-net:${req.ip || 'unknown'}`;
+    const rl = checkRateLimit(ipKey, 30, 60_000);
+    if (!rl.allowed) {
+      res.status(429).json({
+        ok: false,
+        error: `Too many network status checks. Try again in ${rl.retryAfterSeconds}s.`,
+      });
+      return;
+    }
+    const force = req.query.refresh === 'true';
+    try {
+      const status = await getMeNetworkStatus(force);
+      res.json(status);
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        healthy: false,
+        environment: 'testnet',
+        chainId: 'mechain_400-1',
+        error: err instanceof Error ? err.message : 'Unable to check Meta Earth testnet status.',
+      });
+    }
+  });
+
+  app.get('/api/me/identity/lookup', async (req: Request, res: Response) => {
+    const ipKey = `me-lookup:${req.ip || 'unknown'}`;
+    const rl = checkRateLimit(ipKey, 20, 60_000);
+    if (!rl.allowed) {
+      res.status(429).json({
+        ok: false,
+        error: `Rate limit reached for ME ID lookups. Try again in ${rl.retryAfterSeconds}s.`,
+      });
+      return;
+    }
+
+    const address = typeof req.query.address === 'string' ? req.query.address.trim() : '';
+    const did = typeof req.query.did === 'string' ? req.query.did.trim() : '';
+
+    if (!address && !did) {
+      res.status(400).json({
+        ok: false,
+        error: 'Provide either "address" (me1... or 0x...) or "did" (ME ID) query parameter.',
+      });
+      return;
+    }
+
+    if (address) {
+      const lookup = await lookupMeIdByAddress(address);
+      const balances =
+        lookup.convertedMeAddress ? await getMePublicBalances(lookup.convertedMeAddress) : null;
+      const statusCode =
+        lookup.status === 'lookup_failed' && lookup.error?.startsWith('Invalid wallet') ? 400 : 200;
+      res.status(statusCode).json({
+        ...lookup,
+        balances,
+        readOnly: true,
+        ownershipVerified: false,
+      });
+      return;
+    }
+
+    const lookup = await lookupMeIdByDid(did);
+    const balances =
+      lookup.record?.address ? await getMePublicBalances(lookup.record.address) : null;
+    const statusCode =
+      lookup.status === 'lookup_failed' && lookup.error?.startsWith('Invalid ME ID') ? 400 : 200;
+    res.status(statusCode).json({
+      ...lookup,
+      balances,
+      readOnly: true,
+      ownershipVerified: false,
+    });
+  });
+
+  app.get('/api/me/wallet/session', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebasePublicUser(req);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ ok: false, error: authResult.error });
+      return;
+    }
+
+    const refresh = req.query.refresh === 'true';
+    const session = await getWalletSessionForUid(authResult.user.uid, refresh);
+    const networkStatus = await getMeNetworkStatus(false);
+
+    if (!session) {
+      res.json({
+        ok: true,
+        connected: false,
+        uid: authResult.user.uid,
+        mePassOAuth: getMePassOAuthConfigStatus(),
+        network: {
+          environment: 'testnet',
+          chainId: networkStatus.chainId,
+          healthy: networkStatus.healthy,
+          latestBlockHeight: networkStatus.latestBlockHeight,
+        },
+        persistence: {
+          persistedToFirestore: false,
+          mode: 'session_verified',
+          reason:
+            'Firebase Admin Firestore backend writes require GCP IAM roles/datastore.user; firestore.rules protects wallet fields from unverified client writes.',
+        },
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      mePassOAuth: getMePassOAuthConfigStatus(),
+      ...session,
+    });
+  });
+
+  app.post('/api/me/wallet/challenge', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebasePublicUser(req);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ ok: false, error: authResult.error });
+      return;
+    }
+
+    const rl = checkRateLimit(`me-ch:${authResult.user.uid}`, 15, 60_000);
+    if (!rl.allowed) {
+      res.status(429).json({
+        ok: false,
+        error: `Too many wallet challenge requests. Wait ${rl.retryAfterSeconds}s before trying again.`,
+      });
+      return;
+    }
+
+    const body = req.body as { address?: unknown; walletType?: unknown };
+    const address = typeof body?.address === 'string' ? body.address.trim() : '';
+    const walletType = (
+      typeof body?.walletType === 'string' ? body.walletType.trim() : ''
+    ) as WalletConnectionType;
+
+    const result = createWalletChallenge({
+      uid: authResult.user.uid,
+      email: authResult.user.email,
+      address,
+      walletType,
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({ ok: false, error: result.error });
+      return;
+    }
+
+    res.json({ ok: true, challenge: result.challenge });
+  });
+
+  app.post('/api/me/wallet/verify', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebasePublicUser(req);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ ok: false, error: authResult.error });
+      return;
+    }
+
+    const rl = checkRateLimit(`me-ver:${authResult.user.uid}`, 15, 60_000);
+    if (!rl.allowed) {
+      res.status(429).json({
+        ok: false,
+        error: `Too many signature verification attempts. Wait ${rl.retryAfterSeconds}s.`,
+      });
+      return;
+    }
+
+    const body = req.body as {
+      challengeId?: unknown;
+      signature?: unknown;
+      pubkeyBase64?: unknown;
+      pubkeyType?: unknown;
+    };
+
+    const result = await verifyWalletChallengeAndConnect({
+      uid: authResult.user.uid,
+      challengeId: typeof body?.challengeId === 'string' ? body.challengeId : '',
+      signature: typeof body?.signature === 'string' ? body.signature : '',
+      pubkeyBase64: typeof body?.pubkeyBase64 === 'string' ? body.pubkeyBase64 : undefined,
+      pubkeyType: typeof body?.pubkeyType === 'string' ? body.pubkeyType : undefined,
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({ ok: false, error: result.error });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      mePassOAuth: getMePassOAuthConfigStatus(),
+      ...result.session,
+    });
+  });
+
+  app.post('/api/me/wallet/disconnect', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebasePublicUser(req);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ ok: false, error: authResult.error });
+      return;
+    }
+
+    const disconnected = disconnectWalletForUid(authResult.user.uid);
+    res.json({
+      ok: true,
+      disconnected,
+      connected: false,
+    });
+  });
+
+  app.get('/api/me/wallet/transactions', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebasePublicUser(req);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ ok: false, error: authResult.error });
+      return;
+    }
+
+    const rl = checkRateLimit(`me-tx:${authResult.user.uid}`, 20, 60_000);
+    if (!rl.allowed) {
+      res.status(429).json({
+        ok: false,
+        error: `Too many transaction history requests. Wait ${rl.retryAfterSeconds}s.`,
+      });
+      return;
+    }
+
+    const session = await getWalletSessionForUid(authResult.user.uid, false);
+    if (!session) {
+      res.json({
+        ok: true,
+        connected: false,
+        transactions: [],
+        checkedAt: new Date().toISOString(),
+      });
+      return;
+    }
+
+    const rawLimit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 10;
+    const limit = Number.isFinite(rawLimit) ? rawLimit : 10;
+    const result = await getMeAddressTransactions(session.derivedMeAddress, limit);
+
+    res.status(result.ok ? 200 : 502).json({
+      ...result,
+      connected: true,
+      walletAddress: session.walletAddress,
+      derivedMeAddress: session.derivedMeAddress,
+      walletType: session.walletType,
+    });
+  });
+
+  app.get('/api/me/transactions/verify', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebasePublicUser(req);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ ok: false, error: authResult.error });
+      return;
+    }
+
+    const rl = checkRateLimit(`me-txv:${authResult.user.uid}`, 30, 60_000);
+    if (!rl.allowed) {
+      res.status(429).json({
+        ok: false,
+        error: `Too many transaction verification requests. Wait ${rl.retryAfterSeconds}s.`,
+      });
+      return;
+    }
+
+    const hash = typeof req.query.hash === 'string' ? req.query.hash.trim() : '';
+    if (!hash) {
+      res.status(400).json({
+        ok: false,
+        status: 'invalid_hash',
+        confirmed: false,
+        queryHash: '',
+        normalizedHash: null,
+        message: 'Provide a "hash" query parameter.',
+        transaction: null,
+        error: 'Provide a "hash" query parameter.',
+        checkedAt: new Date().toISOString(),
+      });
+      return;
+    }
+
+    const verification = await verifyMeTransactionHash(hash);
+    const httpStatus =
+      verification.status === 'invalid_hash'
+        ? 400
+        : verification.status === 'network_unavailable'
+          ? 503
+          : 200;
+    res.status(httpStatus).json(verification);
+  });
+
+  app.get('/api/me/admin/network', requireCentralAdmin, async (req: Request, res: Response) => {
+    const force = req.query.refresh === 'true';
+    try {
+      const overview = await getMeAdminNetworkOverview(force);
+      res.json(overview);
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Unable to retrieve Meta Earth network monitoring overview.',
+      });
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // PHASE C.2: SERVER-ATTESTED LEARNING ASSESSMENT GRADING
+  // ------------------------------------------------------------------
+  app.post('/api/academy/submit-assessment', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebasePublicUser(req);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ ok: false, error: authResult.error });
+      return;
+    }
+
+    const rl = checkRateLimit(`academy-grade:${authResult.user.uid}`, 30, 60_000);
+    if (!rl.allowed) {
+      res.status(429).json({
+        ok: false,
+        error: `Too many assessment submissions. Wait ${rl.retryAfterSeconds}s before trying again.`,
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      assessmentType?: unknown;
+      activityId?: unknown;
+      answers?: unknown;
+      completedLessonIds?: unknown;
+    };
+
+    const assessmentType =
+      typeof body.assessmentType === 'string' ? body.assessmentType.trim() : '';
+    const activityId = typeof body.activityId === 'string' ? body.activityId.trim() : '';
+
+    if (assessmentType !== 'course_assessment' && assessmentType !== 'practice_quiz') {
+      res.status(400).json({
+        ok: false,
+        error: 'Invalid assessmentType. Expected "course_assessment" or "practice_quiz".',
+      });
+      return;
+    }
+
+    const graded = await submitAndAttestLearningAssessment({
+      uid: authResult.user.uid,
+      assessmentType: assessmentType as LearningAssessmentType,
+      activityId,
+      answers: body.answers,
+      completedLessonIds: body.completedLessonIds,
+    });
+
+    res.status(graded.status).json(graded);
+  });
+
+  // ------------------------------------------------------------------
+  // PHASE C: REWARD REGISTRY READINESS, VALIDATION & VERIFICATION HOOKS
+  // (Pre-deployment: never deploys, signs, or issues live on-chain claims)
+  // ------------------------------------------------------------------
+
+  app.get('/api/me/rewards/registry-status', (req: Request, res: Response) => {
+    const rl = checkRateLimit(`me-reg-status:${req.ip || 'unknown'}`, 30, 60_000);
+    if (!rl.allowed) {
+      res.status(429).json({
+        ok: false,
+        error: `Too many registry status requests. Try again in ${rl.retryAfterSeconds}s.`,
+      });
+      return;
+    }
+    res.json(getRewardRegistryConfigStatus());
+  });
+
+  app.post('/api/me/rewards/validate-claim-preview', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebasePublicUser(req);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ ok: false, error: authResult.error });
+      return;
+    }
+
+    const rl = checkRateLimit(`me-reg-preview:${authResult.user.uid}`, 20, 60_000);
+    if (!rl.allowed) {
+      res.status(429).json({
+        ok: false,
+        error: `Too many claim validation requests. Wait ${rl.retryAfterSeconds}s.`,
+      });
+      return;
+    }
+
+    const body = req.body as { activityKind?: unknown; activityId?: unknown };
+    const activityKind = typeof body?.activityKind === 'string' ? body.activityKind.trim() : '';
+    const activityId = typeof body?.activityId === 'string' ? body.activityId.trim() : '';
+
+    const allowedKinds = new Set<string>([
+      'course_completion',
+      'quiz_completion',
+      'verified_learning_contribution',
+      'educational_resource_contribution',
+      'community_participation',
+      'academic_achievement',
+    ]);
+
+    if (!allowedKinds.has(activityKind)) {
+      res.status(400).json({
+        ok: false,
+        error: 'Invalid educational reward activityKind.',
+      });
+      return;
+    }
+
+    const authHeader = String(req.headers.authorization || '');
+    const idToken = authHeader.slice('Bearer '.length).trim();
+
+    const preview = await buildValidatedRewardClaimPreview({
+      uid: authResult.user.uid,
+      idToken,
+      activityKind: activityKind as RewardActivityKind,
+      activityId,
+    });
+
+    res.status(preview.status).json(preview);
+  });
+
+  app.get('/api/me/rewards/verify-claim', async (req: Request, res: Response) => {
+    const rl = checkRateLimit(`me-reg-verify:${req.ip || 'unknown'}`, 30, 60_000);
+    if (!rl.allowed) {
+      res.status(429).json({
+        ok: false,
+        error: `Too many reward claim verification requests. Wait ${rl.retryAfterSeconds}s.`,
+      });
+      return;
+    }
+
+    const claimId = typeof req.query.claimId === 'string' ? req.query.claimId.trim() : '';
+    const result = await verifyOnChainRewardClaim(claimId);
+    const httpStatus =
+      result.status === 'invalid_claim_id'
+        ? 400
+        : result.status === 'network_unavailable'
+          ? 503
+          : 200;
+    res.status(httpStatus).json(result);
+  });
 
   app.post('/api/career-guide', async (req: Request, res: Response) => {
     const ai = createGeminiClient();

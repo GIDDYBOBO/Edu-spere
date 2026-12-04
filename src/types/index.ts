@@ -796,3 +796,215 @@ export interface AdminSession {
   expiresAt: number;
 }
 
+// ------------------------------------------------------------
+// META EARTH (ME) PASS, ME ID & ME NETWORK INTEGRATION TYPES
+// ------------------------------------------------------------
+
+export type MeWalletConnectionType = 'cosmos' | 'evm' | 'mepass_bridge';
+
+export type MeIdLookupStatus =
+  | 'not_checked'
+  | 'me_id_not_found'
+  | 'me_id_found_inactive'
+  | 'me_id_found_active'
+  | 'lookup_failed';
+
+export type MeVerificationWorkflowState =
+  | 'wallet_not_connected'
+  | 'verification_pending'
+  | 'wallet_connected'
+  | 'verification_successful'
+  | 'verification_failed';
+
+export interface MeIdRecord {
+  did: string;
+  address: string;
+  status: string;
+  isActive: boolean;
+  kycLevel: string;
+  regionId: string;
+  subAccount: string;
+  lookupSource: 'address' | 'did' | 'sub_account' | 'converted_me_address';
+}
+
+export interface MePublicBalanceSummary {
+  address: string;
+  umecAmount: string;
+  mecFormatted: string;
+  exponent: number;
+  rawBalances: Array<{ denom: string; amount: string }>;
+}
+
+export interface MeNetworkStatus {
+  ok: boolean;
+  healthy: boolean;
+  environment: 'testnet';
+  chainId: string;
+  expectedChainId: string;
+  evmChainId: number;
+  appName: string | null;
+  version: string | null;
+  rpcStatus: 'online' | 'degraded' | 'offline';
+  restStatus: 'online' | 'degraded' | 'offline';
+  latestBlockHeight: string | null;
+  latestBlockTime: string | null;
+  catchingUp: boolean | null;
+  denom: {
+    base: string;
+    display: string;
+    exponent: number;
+  };
+  explorerUrl?: string;
+  endpoints?: {
+    restUrl: string;
+    rpcUrl: string;
+  };
+  mePassOAuth: {
+    configured: boolean;
+    portalUrl: string;
+    note: string;
+  };
+  sdkReference: {
+    packageName: string;
+    documentedVersion: string;
+    repositoryUrl: string;
+    npmPublished: boolean;
+    notes: string;
+  };
+  checkedAt: string;
+}
+
+export interface MeWalletSessionState {
+  ok?: boolean;
+  connected: boolean;
+  uid?: string;
+  email?: string;
+  walletType?: MeWalletConnectionType;
+  walletAddress?: string;
+  derivedMeAddress?: string;
+  derivedEvmAddress?: string;
+  ownershipVerified?: boolean;
+  connectedAt?: string;
+  lastCheckedAt?: string;
+  meIdStatus?: MeIdLookupStatus;
+  meId?: MeIdRecord | null;
+  meIdError?: string;
+  balances?: MePublicBalanceSummary | null;
+  network?: {
+    environment: 'testnet';
+    chainId: string;
+    healthy: boolean;
+    latestBlockHeight: string | null;
+  };
+  mePassOAuth?: {
+    configured: boolean;
+    portalUrl: string;
+    note: string;
+  };
+  persistence?: {
+    persistedToFirestore: false;
+    mode: 'session_verified';
+    reason: string;
+  };
+}
+
+export interface MeIdReadOnlyLookupResponse {
+  ok: boolean;
+  found: boolean;
+  status: MeIdLookupStatus;
+  queryType: 'address' | 'did' | 'sub_account';
+  normalizedQuery: string;
+  convertedMeAddress?: string | null;
+  record: MeIdRecord | null;
+  balances: MePublicBalanceSummary | null;
+  readOnly: true;
+  ownershipVerified: false;
+  error?: string;
+  checkedAt: string;
+}
+
+export type MeNetworkTransactionStatus = 'successful' | 'failed' | 'pending';
+
+export type MeTxVerificationStatus =
+  | 'successful'
+  | 'failed'
+  | 'pending'
+  | 'not_found'
+  | 'network_unavailable'
+  | 'invalid_hash';
+
+export interface MeNetworkTransaction {
+  hash: string;
+  messageType: string;
+  sender: string | null;
+  recipient: string | null;
+  direction?: 'sent' | 'received' | 'self' | 'activity';
+  amount: {
+    umecAmount: string | null;
+    mecFormatted: string | null;
+    displayDenom: string;
+    raw: string;
+  } | null;
+  fee: {
+    umecAmount: string | null;
+    mecFormatted: string | null;
+    raw: string;
+  } | null;
+  blockHeight: string | null;
+  status: MeNetworkTransactionStatus;
+  code: number;
+  codespace: string | null;
+  errorLog: string | null;
+  gasUsed: string | null;
+  gasWanted: string | null;
+  timestamp: string | null;
+  explorerUrl: string;
+}
+
+export interface MeWalletTransactionsResponse {
+  ok: boolean;
+  connected: boolean;
+  walletAddress?: string;
+  derivedMeAddress?: string;
+  walletType?: MeWalletConnectionType;
+  explorerAddressUrl?: string;
+  transactions: MeNetworkTransaction[];
+  error?: string;
+  checkedAt: string;
+}
+
+export interface MeTransactionVerificationResponse {
+  ok: boolean;
+  status: MeTxVerificationStatus;
+  confirmed: boolean;
+  queryHash: string;
+  normalizedHash: string | null;
+  message: string;
+  transaction: MeNetworkTransaction | null;
+  error?: string;
+  checkedAt: string;
+}
+
+export interface MeNetworkErrorEntry {
+  id: string;
+  operation: string;
+  endpoint: string;
+  statusCode: number | null;
+  message: string;
+  occurredAt: string;
+}
+
+export interface MeAdminNetworkOverview {
+  ok: boolean;
+  networkStatus: MeNetworkStatus;
+  sessionStats: {
+    activeWalletSessions: number;
+    activeWalletLocks: number;
+    pendingChallenges: number;
+    persistenceMode: 'session_verified';
+    persistentFirestoreEnabled: false;
+    note: string;
+  };
+  recentNetworkErrors: MeNetworkErrorEntry[];
+  checkedAt: string;
+}

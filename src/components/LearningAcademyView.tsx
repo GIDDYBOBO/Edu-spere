@@ -12,6 +12,7 @@ import {
   subscribeUserEnrollments,
   subscribeUserQuizAttempts,
   markCourseLessonCompleteInFirestore,
+  submitServerGradedAssessment,
   completeCourseAndIssueCertificate,
   completePracticeQuizInFirestore,
   lookupCertificateByCode,
@@ -267,27 +268,42 @@ export const LearningAcademyView: React.FC = () => {
       return;
     }
 
-    let correct = 0;
-    activeCourse.quiz.forEach((q) => {
-      if (courseAnswers[q.id] === q.correctIndex) correct++;
-    });
-    const scorePercent = Math.round((correct / activeCourse.quiz.length) * 100);
-
     setSubmittingCourse(true);
     try {
-      const res = await completeCourseAndIssueCertificate(activeCourse, scorePercent, currentUser);
+      const completedLessonIds = enrollmentByCourse[activeCourse.id]?.completedLessonIds || [];
+      const serverGrade = await submitServerGradedAssessment({
+        assessmentType: 'course_assessment',
+        activityId: activeCourse.id,
+        answers: courseAnswers,
+        completedLessonIds,
+      });
+
+      const res = await completeCourseAndIssueCertificate(
+        activeCourse,
+        serverGrade.scorePercent,
+        currentUser
+      );
       setCourseQuizResult({
-        scorePercent,
+        scorePercent: serverGrade.scorePercent,
         passed: res.passed,
         eduAwarded: res.eduAwarded,
         certificate: res.certificate,
       });
       if (res.passed && res.eduAwarded > 0) {
-        showToast(`Passed (${scorePercent}%)! Earned certificate & +${res.eduAwarded} EDU!`, 'success');
+        showToast(
+          `Passed (${serverGrade.scorePercent}%)! Server-attested assessment recorded, certificate issued & +${res.eduAwarded} EDU!`,
+          'success'
+        );
       } else if (res.passed) {
-        showToast(`Score ${scorePercent}% — Course Certificate already verified on your profile.`, 'info');
+        showToast(
+          `Score ${serverGrade.scorePercent}% — Course Certificate already verified on your profile.`,
+          'info'
+        );
       } else {
-        showToast(`Scored ${scorePercent}%. You need ${activeCourse.passScorePercent}% to earn your certificate.`, 'warning');
+        showToast(
+          `Scored ${serverGrade.scorePercent}%. You need ${activeCourse.passScorePercent}% to earn your certificate.`,
+          'warning'
+        );
       }
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Unable to record assessment.', 'warning');
@@ -304,27 +320,40 @@ export const LearningAcademyView: React.FC = () => {
       return;
     }
 
-    let correct = 0;
-    activeQuiz.questions.forEach((q) => {
-      if (quizAnswers[q.id] === q.correctIndex) correct++;
-    });
-    const scorePercent = Math.round((correct / activeQuiz.questions.length) * 100);
-
     setSubmittingQuiz(true);
     try {
-      const res = await completePracticeQuizInFirestore(activeQuiz, scorePercent, currentUser);
+      const serverGrade = await submitServerGradedAssessment({
+        assessmentType: 'practice_quiz',
+        activityId: activeQuiz.id,
+        answers: quizAnswers,
+      });
+
+      const res = await completePracticeQuizInFirestore(
+        activeQuiz,
+        serverGrade.scorePercent,
+        currentUser
+      );
       setQuizResult({
-        scorePercent,
+        scorePercent: serverGrade.scorePercent,
         passed: res.passed,
         eduAwarded: res.eduAwarded,
         alreadyClaimed: res.alreadyClaimed,
       });
       if (res.passed && res.eduAwarded > 0) {
-        showToast(`Quiz passed (${scorePercent}%)! +${res.eduAwarded} EDU credited to your wallet.`, 'success');
+        showToast(
+          `Quiz passed (${serverGrade.scorePercent}%)! Server-attested & +${res.eduAwarded} EDU credited to your wallet.`,
+          'success'
+        );
       } else if (res.passed && res.alreadyClaimed) {
-        showToast(`Scored ${scorePercent}%! First-pass EDU reward was previously claimed.`, 'info');
+        showToast(
+          `Scored ${serverGrade.scorePercent}%! First-pass EDU reward was previously claimed.`,
+          'info'
+        );
       } else {
-        showToast(`Scored ${scorePercent}%. Score ${activeQuiz.passScorePercent}%+ to earn +${activeQuiz.rewardEdu} EDU.`, 'warning');
+        showToast(
+          `Scored ${serverGrade.scorePercent}%. Score ${activeQuiz.passScorePercent}%+ to earn +${activeQuiz.rewardEdu} EDU.`,
+          'warning'
+        );
       }
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Could not save quiz score.', 'warning');

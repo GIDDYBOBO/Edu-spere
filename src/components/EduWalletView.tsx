@@ -7,6 +7,7 @@ import {
   subscribeUserRedemptions,
   redeemRewardInFirestore,
 } from '../services/eduRewardsService';
+import { MeIdentitySection } from './MeIdentitySection';
 import {
   Coins,
   Gift,
@@ -325,16 +326,16 @@ export const EduWalletView: React.FC = () => {
               )}
             </div>
 
-            {/* Phase 3 Preview Card */}
-            <div className="bg-slate-900 text-white border border-slate-800 rounded-2xl p-5 space-y-2 text-xs">
-              <div className="flex items-center gap-2 text-teal-400 font-semibold uppercase tracking-wider text-[11px]">
-                <ShieldCheck className="w-4 h-4" />
-                <span>Next Milestone Preview (Phase 3 Roadmap)</span>
+            {/* Meta Earth (ME) Integration: Testnet MEC, Digital Identity & Transactions */}
+            <div className="space-y-3">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs text-slate-700 flex items-start gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+                <div>
+                  <strong className="text-slate-900">Edu Token (EDU) vs. Testnet MEC:</strong>{' '}
+                  Your <strong>EDU balance ({balance.toLocaleString()} EDU)</strong> above consists of internal off-chain EduSphere academic reward points stored in Cloud Firestore. Below, your <strong>Meta Earth Testnet (mechain_400-1)</strong> connection reads real public testnet <strong className="font-mono">MEC</strong> balances and blockchain transactions with zero monetary value.
+                </div>
               </div>
-              <h3 className="text-base font-bold">MePass Identity Verification &amp; Real-Time Naira Cash-Out Bridge</h3>
-              <p className="text-slate-300 leading-relaxed">
-                Your EDU Token ledger and earned certificates recorded here are persisted cleanly in Cloud Firestore to support upcoming Phase 3 features: MePass verified identity linking, Naira wallet deposits/withdrawals, and official EDU-to-NGN conversion.
-              </p>
+              <MeIdentitySection compact />
             </div>
           </div>
 

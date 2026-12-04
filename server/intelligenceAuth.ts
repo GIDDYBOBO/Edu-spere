@@ -105,6 +105,78 @@ async function fetchUserRoleViaCallerToken(
   }
 }
 
+export interface AuthenticatedFirebaseUser {
+  uid: string;
+  email: string;
+  name?: string;
+  emailVerified: boolean;
+}
+
+export type UserAuthVerificationResult =
+  | {
+      ok: true;
+      user: AuthenticatedFirebaseUser;
+    }
+  | AdminAuthVerificationFailure;
+
+export async function verifyFirebasePublicUser(
+  req: Request
+): Promise<UserAuthVerificationResult> {
+  const authHeader = String(req.headers.authorization || '');
+  if (!authHeader.startsWith('Bearer ')) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Authentication required. Please sign in with your EduSphere Google account.',
+    };
+  }
+
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token) {
+    return { ok: false, status: 401, error: 'Missing bearer authentication token.' };
+  }
+
+  const adminHandle = getFirebaseAdminAuth();
+  if (!adminHandle) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'Firebase authentication verification is not configured on the server.',
+    };
+  }
+
+  try {
+    // checkRevoked stays false so zero GCP IAM permissions are required on Spark/Starter projects
+    const decoded = await adminHandle.auth.verifyIdToken(token);
+    const email = (decoded.email || '').toLowerCase();
+    const emailVerified = decoded.email_verified === true;
+
+    if (!emailVerified) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'A verified Google email address is required to link digital identity credentials.',
+      };
+    }
+
+    return {
+      ok: true,
+      user: {
+        uid: decoded.uid,
+        email,
+        name: typeof decoded.name === 'string' ? decoded.name : undefined,
+        emailVerified,
+      },
+    };
+  } catch {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Invalid or expired authentication token. Please sign in again.',
+    };
+  }
+}
+
 export async function verifyFirebaseAdminCaller(
   req: Request,
   allowedRoles: Set<string> = ALL_CENTRAL_ADMIN_ROLES
@@ -195,6 +267,37 @@ export async function requireIntelligenceAdmin(
   next: NextFunction
 ): Promise<void> {
   const authResult = await verifyFirebaseAdminCaller(req, ALLOWED_INTELLIGENCE_ROLES);
+  if (!authResult.ok) {
+    res.status(authResult.status).json({
+      ok: false,
+      error: authResult.error,
+    });
+    return;
+  }
+
+  const rawAdminSession = req.headers['x-admin-session'];
+  const adminSessionToken = Array.isArray(rawAdminSession)
+    ? rawAdminSession[0]
+    : rawAdminSession;
+  const gateCheck = verifyAdminSessionToken(adminSessionToken, authResult.caller.uid);
+  if (!gateCheck.ok) {
+    res.status(401).json({
+      ok: false,
+      error: gateCheck.reason,
+    });
+    return;
+  }
+
+  req.adminCaller = authResult.caller;
+  next();
+}
+
+export async function requireCentralAdmin(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  const authResult = await verifyFirebaseAdminCaller(req, ALL_CENTRAL_ADMIN_ROLES);
   if (!authResult.ok) {
     res.status(authResult.status).json({
       ok: false,

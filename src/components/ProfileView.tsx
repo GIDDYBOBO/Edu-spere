@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { NIGERIAN_STATES } from '../data/nigerianStates';
 import { UserProfile } from '../types';
+import { MeIdentitySection } from './MeIdentitySection';
 import {
   User,
   GraduationCap,
@@ -656,6 +657,8 @@ export const ProfileView: React.FC = () => {
             </div>
           </div>
         </div>
+
+        <MeIdentitySection />
       </div>
     </div>
   );

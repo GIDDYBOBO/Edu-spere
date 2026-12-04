@@ -13,7 +13,7 @@ import {
   serverTimestamp,
   Timestamp,
 } from 'firebase/firestore';
-import { db, isFirebaseConfigured, OperationType, handleFirestoreError } from '../lib/firebase';
+import { auth, db, isFirebaseConfigured, OperationType, handleFirestoreError } from '../lib/firebase';
 import {
   CourseCertificate,
   CourseEnrollment,
@@ -344,6 +344,65 @@ export async function markCourseLessonCompleteInFirestore(
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `course_enrollments/${enrollmentId}`);
   }
+}
+
+export interface ServerGradedAssessmentResult {
+  scorePercent: number;
+  correctCount: number;
+  totalQuestions: number;
+  passScorePercent: number;
+  passed: boolean;
+  canonicalActivityId: string;
+  persistenceMode: 'firestore_atomic' | 'in_memory_session_only';
+}
+
+export async function submitServerGradedAssessment(params: {
+  assessmentType: 'course_assessment' | 'practice_quiz';
+  activityId: string;
+  answers: Record<string, number>;
+  completedLessonIds?: string[];
+}): Promise<ServerGradedAssessmentResult> {
+  const currentUser = auth?.currentUser;
+  if (!currentUser) {
+    throw new Error('Please sign in with Google before submitting an assessment.');
+  }
+  const idToken = await currentUser.getIdToken();
+  const resp = await fetch('/api/academy/submit-assessment', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      assessmentType: params.assessmentType,
+      activityId: params.activityId,
+      answers: params.answers,
+      completedLessonIds: params.completedLessonIds,
+    }),
+  });
+  const json = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    scorePercent?: number;
+    correctCount?: number;
+    totalQuestions?: number;
+    passScorePercent?: number;
+    passed?: boolean;
+    canonicalActivityId?: string;
+    persistenceMode?: 'firestore_atomic' | 'in_memory_session_only';
+  };
+  if (!resp.ok || !json.ok || typeof json.scorePercent !== 'number') {
+    throw new Error(json.error || 'Unable to verify assessment answers on server.');
+  }
+  return {
+    scorePercent: json.scorePercent,
+    correctCount: Number(json.correctCount || 0),
+    totalQuestions: Number(json.totalQuestions || 0),
+    passScorePercent: Number(json.passScorePercent || 0),
+    passed: Boolean(json.passed),
+    canonicalActivityId: String(json.canonicalActivityId || ''),
+    persistenceMode: json.persistenceMode || 'in_memory_session_only',
+  };
 }
 
 export async function completeCourseAndIssueCertificate(
