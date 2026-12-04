@@ -6,6 +6,8 @@ EduSphere Nigeria is an education technology platform designed to connect Nigeri
 
 By bringing together institutional information, learning resources, educational communities, and blockchain-powered achievement verification, EduSphere seeks to build a more connected and rewarding educational experience.
 
+![EduSphere Nigeria](assetsedusphere-banner.png)
+
 **Project:** EduSphere Nigeria and soon the whole world 
 **Category:** Education Technology · EdTech · Web3 · Blockchain  
 **Blockchain Ecosystem:** Meta Earth Network  
