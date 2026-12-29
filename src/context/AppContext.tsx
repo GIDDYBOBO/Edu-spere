@@ -75,6 +75,7 @@ export type NavigationTab =
   | 'community'
   | 'academy'
   | 'rewards'
+  | 'play'
   | 'registrar_portal'
   | 'profile'
   | 'admin';
@@ -93,6 +94,7 @@ export interface ActionResult {
 
 interface AppContextType {
   currentTab: NavigationTab;
+  previousTab: NavigationTab | null;
   setCurrentTab: (tab: NavigationTab) => void;
   selectedInstitutionId: string | null;
   setSelectedInstitutionId: (id: string | null) => void;
@@ -161,6 +163,7 @@ interface AppContextType {
   addNewsArticle: (newsItem: Omit<NewsArticle, 'id' | 'slug' | 'publishedAt'>) => void;
   deleteNewsArticle: (id: string) => void;
   addScholarship: (scholarship: Omit<Scholarship, 'id'>) => void;
+  updateScholarship: (id: string, patch: Partial<Scholarship>) => void;
   deleteScholarship: (id: string) => void;
   addReview: (institutionId: string, review: Omit<Review, 'id' | 'date'>) => Promise<void>;
   addCommunityTopic: (topic: Omit<CommunityTopic, 'id' | 'repliesCount' | 'viewsCount' | 'lastActivity'>) => void;
@@ -249,6 +252,7 @@ const TAB_TO_PATH: Record<Exclude<NavigationTab, 'admin'>, string> = {
   community: '/community',
   academy: '/academy',
   rewards: '/rewards',
+  play: '/play',
   registrar_portal: '/submit-update',
   profile: '/profile',
 };
@@ -323,6 +327,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const initialRoute = parseCurrentRoute();
   const [currentTab, setCurrentTabState] = useState<NavigationTab>(initialRoute.tab);
+  const [previousTab, setPreviousTab] = useState<NavigationTab | null>(null);
   const [selectedInstitutionId, setSelectedInstitutionIdState] = useState<string | null>(initialRoute.instId);
   const [academyFocusTab, setAcademyFocusTab] = useState<'courses' | 'quizzes' | 'certificates'>('courses');
   const [academyFocusCourseId, setAcademyFocusCourseId] = useState<string | null>(null);
@@ -679,6 +684,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const setCurrentTab = (tab: NavigationTab) => {
     const prevTab = currentTabRef.current;
     if (prevTab !== tab) {
+      if (prevTab !== 'admin') {
+        setPreviousTab(prevTab);
+      }
       handleTabIsolationTransition(prevTab, tab);
     }
     setSelectedInstitutionIdState(null);
@@ -1123,14 +1131,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addScholarship = (schItem: Omit<Scholarship, 'id'>) => {
-    if (!isAuthenticated || !['super_admin', 'editor'].includes(currentUser.role)) {
-      showToast('Permission denied: Only Super Admins or Editors can publish scholarships.', 'warning');
+    if (!isAuthenticated || !['super_admin', 'verification_admin', 'editor'].includes(currentUser.role)) {
+      showToast('Permission denied: Only authorised admins or editors can add scholarships.', 'warning');
       return;
     }
+    const sourceUrl = (schItem.sourceUrl || '').trim();
+    if (!/^https?:\/\//i.test(sourceUrl)) {
+      showToast('An official https:// information source URL is required.', 'warning');
+      return;
+    }
+    const canApproveVerified = ['super_admin', 'verification_admin'].includes(currentUser.role);
+    const wantsVerified = Boolean(schItem.isVerified || schItem.verificationStatus === 'verified');
+    const approved = wantsVerified && canApproveVerified && Boolean(schItem.lastVerifiedAt?.trim());
 
-    const newSch: Scholarship = { ...schItem, id: `sch-${Date.now()}` };
+    const newSch: Scholarship = {
+      ...schItem,
+      id: `sch-${Date.now()}`,
+      sourceUrl,
+      isVerified: approved,
+      verificationStatus: approved ? 'verified' : 'pending_review',
+      approvedByEmail: approved ? currentUser.email : undefined,
+      approvedAt: approved ? new Date().toISOString().split('T')[0] : undefined,
+      lastUpdated: new Date().toISOString().split('T')[0],
+    };
     setScholarships((prev) => [newSch, ...prev]);
-    showToast('New scholarship opportunity added.');
+    showToast(
+      approved
+        ? 'Verified scholarship opportunity published.'
+        : 'Scholarship saved as pending verification.'
+    );
+  };
+
+  const updateScholarship = (id: string, patch: Partial<Scholarship>) => {
+    if (!isAuthenticated || !['super_admin', 'verification_admin'].includes(currentUser.role)) {
+      showToast('Permission denied: Only Super Admins or Verification Admins can verify scholarships.', 'warning');
+      return;
+    }
+    setScholarships((prev) =>
+      prev.map((sch) => {
+        if (sch.id !== id) return sch;
+        const nextSource = (patch.sourceUrl ?? sch.sourceUrl ?? '').trim();
+        const wantsVerified = Boolean(patch.isVerified ?? sch.isVerified);
+        const nextVerifiedAt = (patch.lastVerifiedAt ?? sch.lastVerifiedAt ?? '').trim();
+        const canVerify = wantsVerified && /^https?:\/\//i.test(nextSource) && Boolean(nextVerifiedAt);
+        return {
+          ...sch,
+          ...patch,
+          isVerified: canVerify,
+          verificationStatus: patch.verificationStatus ?? (canVerify ? 'verified' : 'pending_review'),
+          lastVerifiedAt: canVerify ? nextVerifiedAt : patch.lastVerifiedAt ?? sch.lastVerifiedAt,
+          verifiedByEmail: canVerify ? currentUser.email : sch.verifiedByEmail,
+          approvedByEmail: canVerify ? currentUser.email : sch.approvedByEmail,
+          approvedAt: canVerify ? new Date().toISOString().split('T')[0] : sch.approvedAt,
+          lastUpdated: new Date().toISOString().split('T')[0],
+        };
+      })
+    );
+    showToast('Scholarship verification status updated.');
   };
 
   const deleteScholarship = (id: string) => {
@@ -1383,6 +1440,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     <AppContext.Provider
       value={{
         currentTab,
+        previousTab,
         setCurrentTab,
         selectedInstitutionId,
         setSelectedInstitutionId,
@@ -1433,6 +1491,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addNewsArticle,
         deleteNewsArticle,
         addScholarship,
+        updateScholarship,
         deleteScholarship,
         addReview,
         addCommunityTopic,

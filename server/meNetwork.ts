@@ -9,6 +9,7 @@ import {
 } from '@cosmjs/amino';
 import { Secp256k1, Secp256k1Signature, sha256 } from '@cosmjs/crypto';
 import { fromBase64, toBase64, toBech32, toUtf8 } from '@cosmjs/encoding';
+import { checkRateLimit } from './rateLimit.ts';
 
 /**
  * Official Meta Earth Testnet HTTPS Endpoints & Chain Parameters
@@ -284,25 +285,8 @@ function recordNetworkError(params: {
   }
 }
 
-const rateLimitWindows = new Map<string, number[]>();
-
-export function checkRateLimit(
-  bucketKey: string,
-  maxRequests: number,
-  windowMs: number
-): { allowed: true } | { allowed: false; retryAfterSeconds: number } {
-  const now = Date.now();
-  const timestamps = (rateLimitWindows.get(bucketKey) || []).filter((t) => now - t < windowMs);
-  if (timestamps.length >= maxRequests) {
-    const oldest = timestamps[0] || now;
-    const retryAfterSeconds = Math.max(1, Math.ceil((windowMs - (now - oldest)) / 1000));
-    rateLimitWindows.set(bucketKey, timestamps);
-    return { allowed: false, retryAfterSeconds };
-  }
-  timestamps.push(now);
-  rateLimitWindows.set(bucketKey, timestamps);
-  return { allowed: true };
-}
+// Re-exported from shared module for backward compatibility during Phase B1–B2 migration.
+export { checkRateLimit };
 
 function purgeExpiredChallenges(): void {
   const now = Date.now();

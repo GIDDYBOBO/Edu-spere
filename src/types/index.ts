@@ -200,6 +200,12 @@ export interface Institution {
   admissionInfo?: AdmissionInfo;
   facilities?: Facility[];
   reviews?: Review[];
+  contactVerification?: {
+    phone: 'verified' | 'unverified' | 'placeholder';
+    email: 'verified' | 'unverified' | 'placeholder';
+    website?: 'verified' | 'unverified';
+    note?: string;
+  };
   lastUpdated: string;
 }
 
@@ -218,18 +224,57 @@ export interface NewsArticle {
   isPublished: boolean;
 }
 
+export type ScholarshipFundingType =
+  | 'full'
+  | 'partial'
+  | 'tuition_only'
+  | 'stipend'
+  | 'grant'
+  | 'fellowship'
+  | 'unknown';
+
+export type ScholarshipVerificationStatus =
+  | 'unverified'
+  | 'pending_review'
+  | 'verified'
+  | 'rejected';
+
 export interface Scholarship {
   id: string;
   title: string;
   providerName: string;
-  providerType: 'Federal Government' | 'State Government' | 'Corporate Foundation' | 'International Agency' | 'Alumni';
+  providerType: 'Federal Government' | 'State Government' | 'Corporate Foundation' | 'International Agency' | 'Alumni' | 'University';
+  description?: string;
+  countryOfOrigin?: string;
+  eligibleCountries?: string[];
+  studyDestination?: string[];
   educationLevels: string[];
+  eligibleFields?: string[];
+  fundingType?: ScholarshipFundingType;
+  fundingAmount?: number;
+  currency?: string;
+  isFullyFunded?: boolean;
   coverage: string;
   amountDescription?: string;
   eligibilityCriteria: string[];
+  requiredDocuments?: string[];
   targetStates?: string[];
   deadline: string;
+  opensAt?: string;
+  status?: 'active' | 'upcoming' | 'expired' | 'archived';
   applicationUrl: string;
+  sourceName?: string;
+  sourceUrl?: string;
+  publishedAt?: string;
+  lastVerifiedAt?: string;
+  lastUpdated?: string;
+  verificationNote?: string;
+  verificationStatus?: ScholarshipVerificationStatus;
+  verifiedByEmail?: string;
+  approvedByEmail?: string;
+  approvedAt?: string;
+  providerId?: string;
+  recordType?: 'opportunity' | 'announcement';
   isVerified: boolean;
 }
 
@@ -387,6 +432,36 @@ export type LiveScholarshipTier =
   | 'PhD'
   | 'Research & Other';
 
+export type ScholarshipProviderHealthStatus =
+  | 'healthy'
+  | 'degraded'
+  | 'failed'
+  | 'disabled'
+  | 'awaiting_configuration';
+
+export type ScholarshipProviderErrorCode =
+  | 'UPSTREAM_CHALLENGE'
+  | 'UPSTREAM_TIMEOUT'
+  | 'UPSTREAM_HTTP_ERROR'
+  | 'UPSTREAM_PARSE_ERROR'
+  | 'UPSTREAM_EMPTY'
+  | 'MISSING_CREDENTIALS'
+  | 'PROVIDER_DISABLED';
+
+export interface ScholarshipProviderHealth {
+  id: string;
+  name: string;
+  status: ScholarshipProviderHealthStatus;
+  accessMethod: 'rest_api' | 'rss_feed' | 'wp_rest_json' | 'manual_only';
+  coverage: string;
+  recordType: 'opportunity' | 'announcement';
+  requiresAuth: boolean;
+  errorCode?: ScholarshipProviderErrorCode;
+  error?: string;
+  itemCount: number;
+  checkedAt: string;
+}
+
 export interface LiveScholarshipPost {
   id: string;
   title: string;
@@ -398,6 +473,56 @@ export interface LiveScholarshipPost {
   priorityOrder: number;
   imageUrl?: string;
   sourceName: string;
+  providerId?: string;
+  countryOfOrigin?: string;
+  eligibleCountries?: string[];
+  studyDestination?: string[];
+  fundingType?: ScholarshipFundingType;
+  isFullyFunded?: boolean;
+  opensAt?: string;
+  deadline?: string;
+  sourceUrl?: string;
+  officialApplicationUrl?: string;
+  recordType?: 'opportunity' | 'announcement';
+  isVerified?: boolean;
+}
+
+export interface AdmissionOfficialSource {
+  label: string;
+  url: string;
+  category: 'portal' | 'examination' | 'admissions' | 'caps' | 'guidance' | 'bulletin';
+  accessType: 'public_website' | 'rss_feed' | 'protected_portal';
+  note: string;
+  lastChecked: string;
+}
+
+export interface CountryAdmissionSystem {
+  countryCode: string;
+  countryName: string;
+  region: string;
+  status: 'active_primary' | 'reference_only';
+  verificationStatus: 'official_links_checked' | 'reference_only';
+  examBodies: Array<{
+    acronym: string;
+    name: string;
+    purpose: string;
+    officialUrl: string;
+    feedUrl?: string;
+    feedStatus?: string;
+  }>;
+  admissionPlatforms: Array<{
+    name: string;
+    url: string;
+    accessNote: string;
+    isProtectedCandidatePortal?: boolean;
+  }>;
+  qualificationFramework: string;
+  academicCalendarNote: string;
+  applicationProcedures: string[];
+  subjectGuidance?: string[];
+  officialSources: AdmissionOfficialSource[];
+  lastUpdated: string;
+  dataCaveat: string;
 }
 
 export interface SharedResourceItem {
@@ -734,7 +859,7 @@ export interface IntelligenceSource {
   verified_origin: boolean;
   enabled: boolean;
   status_note: string;
-  health_status: 'healthy' | 'degraded' | 'disabled' | 'unconfigured';
+  health_status: 'healthy' | 'degraded' | 'failed' | 'disabled' | 'unconfigured';
   last_checked_at: string | null;
   last_success_at: string | null;
   last_error: string | null;
@@ -777,14 +902,21 @@ export interface IntelligenceOverviewStats {
   unconfigured_sources: number;
   healthy_sources: number;
   degraded_sources: number;
+  failed_sources?: number;
   failed_syncs_count: number;
   last_sync_at: string | null;
+  last_sync_status?: 'completed' | 'partial' | 'failed' | null;
   next_sync_at: string | null;
   sync_interval_minutes: number;
   is_syncing: boolean;
   gnews_configured: boolean;
   mediastack_configured: boolean;
   gemini_classifier_configured: boolean;
+  storage_mode?: 'local_json' | 'temp_fallback' | 'memory_only';
+  storage_healthy?: boolean;
+  storage_path?: string;
+  storage_error?: string | null;
+  storage_last_saved_at?: string | null;
   firestore_server_iam_note: string;
 }
 
@@ -1008,3 +1140,119 @@ export interface MeAdminNetworkOverview {
   recentNetworkErrors: MeNetworkErrorEntry[];
   checkedAt: string;
 }
+
+export type RewardActivityKind =
+  | 'course_completion'
+  | 'quiz_completion'
+  | 'verified_learning_contribution'
+  | 'educational_resource_contribution'
+  | 'community_participation'
+  | 'academic_achievement';
+
+export interface MeRewardRegistryStatus {
+  ok: boolean;
+  contractName: string;
+  compiled: boolean;
+  compilerVersion: string;
+  evmVersion: string;
+  deployed: boolean;
+  contractAddress: string | null;
+  explorerContractUrl: string | null;
+  targetNetwork: {
+    cosmosChainId: string;
+    evmChainId: number;
+    evmRpcConfigured: boolean;
+  };
+  tokenDesign: {
+    isErc20Token: boolean;
+    nonFinancialRegistryOnly: boolean;
+    monetaryValue: boolean;
+    transferable: boolean;
+    cashRedemption: boolean;
+    offChainEduLedgerPreserved: boolean;
+  };
+  privacyControls: {
+    activeIdentityVersion: string;
+    retainedIdentityVersions: string[];
+    uidHashingMode: 'hmac_sha256_versioned_secret_salt' | 'ephemeral_preview_salt_only';
+    uidPrivacySaltConfigured: boolean;
+    piiStoredOnChain: boolean;
+    opaqueActivityIdsRequired: boolean;
+  };
+  issuerArchitecture: {
+    issuerSignerConfigured: boolean;
+    persistentWalletBindingEnabled: boolean;
+    claimLockPersistenceMode: 'firestore_atomic_transactions' | 'in_memory_process_only';
+    supportsMultiInstanceLocking: boolean;
+    learningProofAuthority: 'server_attested_only';
+    liveIssuanceEnabled: boolean;
+    blockingReasons: string[];
+  };
+  supportedCategories: RewardActivityKind[];
+  checkedAt: string;
+}
+
+export interface MeRewardClaimPreview {
+  claimId: string;
+  identityVersion: string;
+  studentUidHash: string;
+  recipientEvmAddress: string | null;
+  walletSessionConnected: boolean;
+  walletPersistenceMode: 'session_verified' | 'not_connected';
+  claimLockPersistenceMode: 'firestore_atomic_transactions' | 'in_memory_process_only';
+  canonicalActivityId: string;
+  activityTitle: string;
+  categoryCode: number;
+  serverAuthoritativeRewardUnits: number;
+  unitLabel: string;
+  activityCompleted: boolean;
+  proofTrustLevel: 'server_attested' | 'legacy_unattested_client_record' | 'none';
+  attestationSummary: {
+    attestationId: string;
+    scorePercent: number;
+    verifiedAt: string;
+    durablePersisted: boolean;
+  } | null;
+  activityVerificationNote: string;
+}
+
+export interface MeRewardClaimPreviewResponse {
+  ok: boolean;
+  status: number;
+  issuanceExecuted: false;
+  liveIssuanceAllowed: boolean;
+  blockingReasons: string[];
+  claimPreview?: MeRewardClaimPreview;
+  error?: string;
+}
+
+export type MeRewardClaimVerificationStatus =
+  | 'invalid_claim_id'
+  | 'contract_not_deployed'
+  | 'artifact_missing'
+  | 'not_found'
+  | 'verified'
+  | 'network_unavailable';
+
+export interface MeRewardClaimVerifyResponse {
+  ok: boolean;
+  deployed: boolean;
+  verified: boolean;
+  status: MeRewardClaimVerificationStatus;
+  claimId?: string;
+  contractAddress?: string | null;
+  claim?: {
+    claimId: string;
+    recipient: string;
+    studentUidHash: string;
+    activityId: string;
+    category: number;
+    rewardUnits: number;
+    issuer: string;
+    claimedAt: string;
+  };
+  message?: string;
+  error?: string;
+  checkedAt: string;
+}
+

@@ -9,6 +9,7 @@ import {
   verifyFirebaseAdminCaller,
   type AdminAuthVerificationFailure,
 } from './intelligenceAuth.ts';
+import { resolveProjectRoot } from './appPaths.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -45,7 +46,7 @@ interface RateLimitEntry {
 const failedAttemptStore = new Map<string, RateLimitEntry>();
 
 function getPrimarySecurityFilePath(): string {
-  return path.resolve(__dirname, '..', 'data', 'admin-security.json');
+  return path.resolve(resolveProjectRoot(__dirname), 'data', 'admin-security.json');
 }
 
 function getFallbackSecurityFilePath(): string {

@@ -94,7 +94,7 @@ export interface IntelligenceSource {
   verified_origin: boolean;
   enabled: boolean;
   status_note: string;
-  health_status: 'healthy' | 'degraded' | 'disabled' | 'unconfigured';
+  health_status: 'healthy' | 'degraded' | 'failed' | 'disabled' | 'unconfigured';
   last_checked_at: string | null;
   last_success_at: string | null;
   last_error: string | null;
@@ -149,13 +149,20 @@ export interface IntelligenceOverviewStats {
   unconfigured_sources: number;
   healthy_sources: number;
   degraded_sources: number;
+  failed_sources: number;
   failed_syncs_count: number;
   last_sync_at: string | null;
+  last_sync_status: 'completed' | 'partial' | 'failed' | null;
   next_sync_at: string | null;
   sync_interval_minutes: number;
   is_syncing: boolean;
   gnews_configured: boolean;
   mediastack_configured: boolean;
   gemini_classifier_configured: boolean;
+  storage_mode: 'local_json' | 'temp_fallback' | 'memory_only';
+  storage_healthy: boolean;
+  storage_path: string;
+  storage_error: string | null;
+  storage_last_saved_at: string | null;
   firestore_server_iam_note: string;
 }

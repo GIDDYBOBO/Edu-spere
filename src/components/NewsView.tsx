@@ -120,8 +120,17 @@ export const NewsView: React.FC = () => {
   const [meta, setMeta] = useState<{
     total_published: number;
     last_sync_at: string | null;
+    last_sync_status?: 'completed' | 'partial' | 'failed' | null;
     next_sync_at: string | null;
     sync_interval_minutes: number;
+    healthy_sources?: number;
+    degraded_sources?: number;
+    failed_sources?: number;
+    disabled_sources?: number;
+    unconfigured_sources?: number;
+    storage_healthy?: boolean;
+    storage_mode?: 'local_json' | 'temp_fallback' | 'memory_only';
+    storage_error?: string | null;
   }>({
     total_published: 0,
     last_sync_at: null,
@@ -808,39 +817,68 @@ export const NewsView: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
-              {sources.map((src) => (
-                <a
-                  key={src.id}
-                  href={src.website_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="p-3 bg-slate-50 border border-slate-200 rounded-lg hover:border-teal-500 transition-colors flex flex-col justify-between gap-1.5"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="font-semibold text-slate-900 leading-snug">{src.name}</span>
-                    <ExternalLink className="w-3 h-3 text-slate-400 shrink-0 mt-0.5" />
-                  </div>
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span
-                      className={
-                        src.is_official_source
-                          ? 'text-emerald-700 font-semibold'
-                          : 'text-slate-600'
-                      }
-                    >
-                      {src.is_official_source ? 'Official Agency' : src.country}
-                    </span>
-                    <span className="font-mono text-slate-500">
-                      {src.integration_type === 'pending_official'
-                        ? 'Awaiting Official Feed'
-                        : src.enabled
-                        ? `${src.articles_imported_count} articles`
-                        : 'Paused / Unconfigured'}
-                    </span>
-                  </div>
-                </a>
-              ))}
+              {sources.map((src) => {
+                const statusBadge =
+                  src.integration_type === 'pending_official'
+                    ? { label: 'Awaiting Official Config', cls: 'text-amber-700' }
+                    : src.health_status === 'failed'
+                    ? { label: 'Failed', cls: 'text-red-700 font-semibold' }
+                    : src.health_status === 'degraded'
+                    ? { label: 'Degraded', cls: 'text-amber-700 font-semibold' }
+                    : src.health_status === 'disabled'
+                    ? { label: 'Disabled', cls: 'text-slate-500' }
+                    : src.health_status === 'unconfigured'
+                    ? { label: 'Unconfigured', cls: 'text-amber-700' }
+                    : { label: 'Healthy', cls: 'text-emerald-700 font-semibold' };
+
+                const lastTs = src.last_success_at || src.last_checked_at;
+                return (
+                  <a
+                    key={src.id}
+                    href={src.website_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`p-3 border rounded-lg hover:border-teal-500 transition-colors flex flex-col justify-between gap-1.5 ${
+                      src.health_status === 'failed'
+                        ? 'bg-red-50/40 border-red-200'
+                        : src.health_status === 'degraded'
+                        ? 'bg-amber-50/40 border-amber-200'
+                        : 'bg-slate-50 border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-semibold text-slate-900 leading-snug">{src.name}</span>
+                      <ExternalLink className="w-3 h-3 text-slate-400 shrink-0 mt-0.5" />
+                    </div>
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span
+                        className={
+                          src.is_official_source
+                            ? 'text-emerald-700 font-semibold'
+                            : 'text-slate-600'
+                        }
+                      >
+                        {src.is_official_source ? 'Official Agency' : src.country}
+                      </span>
+                      <span className={statusBadge.cls}>{statusBadge.label}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] text-slate-500 font-mono">
+                      <span>{src.articles_imported_count} imported</span>
+                      <span>
+                        {lastTs ? `Checked ${formatShortDate(lastTs)}` : 'Not yet checked'}
+                      </span>
+                    </div>
+                  </a>
+                );
+              })}
             </div>
+            {meta?.storage_healthy === false && (
+              <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-3 py-2 text-xs">
+                <strong>Storage Notice:</strong>{' '}
+                {meta.storage_error ||
+                  `Intelligence persistence is running in ${meta.storage_mode || 'fallback'} mode.`}
+              </div>
+            )}
           </section>
         )}
 

@@ -26,6 +26,7 @@ import {
   NEWS_API_PROVIDERS,
   validateSafeExternalUrl,
 } from './intelligenceProviders.ts';
+import { resolveProjectRoot } from './appPaths.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -246,7 +247,8 @@ const DEFAULT_SOURCES: IntelligenceSource[] = [
     is_official_source: false,
     verified_origin: true,
     enabled: true,
-    status_note: 'Independent Nigerian national journalism education topic RSS feed. Subject to strict education-only filtering.',
+    status_note:
+      'Independent Nigerian journalism RSS feed. Upstream topic feed currently mixes general breaking news with education stories; strict education-only filtering rejects unrelated items.',
     health_status: 'healthy',
     last_checked_at: null,
     last_success_at: null,
@@ -268,7 +270,8 @@ const DEFAULT_SOURCES: IntelligenceSource[] = [
     is_official_source: false,
     verified_origin: true,
     enabled: true,
-    status_note: 'Verified scholarship, fellowship, and Nigerian student opportunity RSS feed.',
+    status_note:
+      'Scholarship, fellowship, and opportunity RSS feed. Monitor source health closely: upstream may return anti-bot challenge HTML instead of RSS XML.',
     health_status: 'healthy',
     last_checked_at: null,
     last_success_at: null,
@@ -450,11 +453,15 @@ export class EducationIntelligenceEngine {
   private activeSyncPromise: Promise<IntelligenceSyncLog> | null = null;
   private schedulerHandle: ReturnType<typeof setInterval> | null = null;
   private startupTimeoutHandle: ReturnType<typeof setTimeout> | null = null;
+  private storageMode: 'local_json' | 'temp_fallback' | 'memory_only' = 'local_json';
+  private storageHealthy = true;
+  private storageError: string | null = null;
+  private storageLastSavedAt: string | null = null;
 
   constructor(customStorePath?: string) {
     this.storePath =
       customStorePath ||
-      path.resolve(__dirname, '..', 'data', 'education-intelligence.json');
+      path.resolve(resolveProjectRoot(__dirname), 'data', 'education-intelligence.json');
     this.store = this.loadOrInitializeStore();
   }
 
@@ -518,13 +525,28 @@ export class EducationIntelligenceEngine {
       const tmpPath = `${this.storePath}.tmp-${process.pid}`;
       fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf-8');
       fs.renameSync(tmpPath, this.storePath);
-    } catch {
+      this.storageHealthy = this.storageMode === 'local_json';
+      this.storageError = this.storageMode === 'temp_fallback' ? this.storageError : null;
+      this.storageLastSavedAt = new Date().toISOString();
+    } catch (primaryErr) {
+      const primaryMessage =
+        primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
       const fallbackPath = path.join(os.tmpdir(), 'edusphere-education-intelligence.json');
       try {
         this.storePath = fallbackPath;
         fs.writeFileSync(fallbackPath, JSON.stringify(data, null, 2), 'utf-8');
-      } catch {
-        // Keep in-memory state active if filesystem is non-writable
+        this.storageMode = 'temp_fallback';
+        this.storageHealthy = false;
+        this.storageError = `Primary store write failed (${primaryMessage}); using temporary fallback (${fallbackPath}).`;
+        this.storageLastSavedAt = new Date().toISOString();
+        console.warn('[IntelligenceEngine]', this.storageError);
+      } catch (fallbackErr) {
+        const fallbackMessage =
+          fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
+        this.storageMode = 'memory_only';
+        this.storageHealthy = false;
+        this.storageError = `Store persistence failed (${primaryMessage}; fallback failed: ${fallbackMessage}). Operating in memory only.`;
+        console.error('[IntelligenceEngine]', this.storageError);
       }
     }
   }
@@ -753,12 +775,15 @@ export class EducationIntelligenceEngine {
       } catch (err) {
         sourcesFailed += 1;
         source.consecutive_failures += 1;
-        source.health_status = 'degraded';
         const rawMessage = err instanceof Error ? err.message : String(err);
         const message = rawMessage.replace(
           /([?&](?:apikey|access_key|api_key|token)=)[^&\s]+/gi,
           '$1[REDACTED]'
         );
+        const isHardFailure =
+          source.consecutive_failures >= 2 ||
+          /anti-bot|authentication failed|HTTP 401|HTTP 404/i.test(message);
+        source.health_status = isHardFailure ? 'failed' : 'degraded';
         source.last_error = message.slice(0, 480);
         errors.push({
           sourceId: source.id,
@@ -881,6 +906,10 @@ export class EducationIntelligenceEngine {
     health_status: IntelligenceSource['health_status'];
     status_note: string;
     articles_imported_count: number;
+    last_checked_at: string | null;
+    last_success_at: string | null;
+    last_error: string | null;
+    consecutive_failures: number;
   }> {
     return this.store.sources.map((s) => ({
       id: s.id,
@@ -895,6 +924,10 @@ export class EducationIntelligenceEngine {
       health_status: s.health_status,
       status_note: s.status_note,
       articles_imported_count: s.articles_imported_count,
+      last_checked_at: s.last_checked_at,
+      last_success_at: s.last_success_at,
+      last_error: s.last_error,
+      consecutive_failures: s.consecutive_failures,
     }));
   }
 
@@ -924,17 +957,24 @@ export class EducationIntelligenceEngine {
       disabled_sources: sources.filter((s) => !s.enabled && s.health_status === 'disabled').length,
       unconfigured_sources: sources.filter((s) => s.health_status === 'unconfigured').length,
       healthy_sources: sources.filter((s) => s.enabled && s.health_status === 'healthy').length,
-      degraded_sources: sources.filter((s) => s.health_status === 'degraded').length,
+      degraded_sources: sources.filter((s) => s.enabled && s.health_status === 'degraded').length,
+      failed_sources: sources.filter((s) => s.enabled && s.health_status === 'failed').length,
       failed_syncs_count: this.store.sync_logs.filter((l) => l.status !== 'completed').length,
       last_sync_at: this.store.last_sync_at,
+      last_sync_status: this.store.sync_logs[0]?.status ?? null,
       next_sync_at: this.store.next_sync_at,
       sync_interval_minutes: DEFAULT_SYNC_INTERVAL_MINUTES,
       is_syncing: Boolean(this.activeSyncPromise),
       gnews_configured: gnewsConfigured,
       mediastack_configured: mediastackConfigured,
       gemini_classifier_configured: geminiConfigured,
+      storage_mode: this.storageMode,
+      storage_healthy: this.storageHealthy,
+      storage_path: this.storePath,
+      storage_error: this.storageError,
+      storage_last_saved_at: this.storageLastSavedAt,
       firestore_server_iam_note:
-        'Unattended 15-minute backend sync runs on the Node/Express server and persists durably in server storage; authenticated Admin/Editor sessions mirror approved records to Cloud Firestore (Starter Tier Firebase projects restrict direct server-side firebase-admin Firestore IAM).',
+        'Unattended 15-minute backend sync persists to local JSON storage on the Node/Express server (ephemeral across container restarts unless persistent storage or server Firestore IAM is configured).',
     };
 
     return {
@@ -965,8 +1005,15 @@ export class EducationIntelligenceEngine {
     }
 
     target.enabled = enabled;
-    target.health_status = enabled ? 'healthy' : 'disabled';
-    if (enabled) target.last_error = null;
+    if (!enabled) {
+      target.health_status = 'disabled';
+    } else if (target.consecutive_failures >= 2) {
+      target.health_status = 'failed';
+    } else if (target.consecutive_failures === 1) {
+      target.health_status = 'degraded';
+    } else {
+      target.health_status = 'healthy';
+    }
     this.saveStore();
     return target;
   }

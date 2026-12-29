@@ -122,6 +122,11 @@ export async function safeFetchExternalText(
       contentType: resp.headers.get('content-type') || '',
       text,
     };
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error(`Request timed out after ${FETCH_TIMEOUT_MS}ms.`);
+    }
+    throw err;
   } finally {
     clearTimeout(timeout);
   }
@@ -224,7 +229,13 @@ function extractImageFromRssItem(item: Record<string, any>, rawHtmlBlob: string)
 }
 
 export function parseRssOrAtomXml(xmlText: string, source: IntelligenceSource): RawFetchedArticle[] {
-  if (!xmlText || !/<(rss|feed|rdf:RDF)\b/i.test(xmlText.slice(0, 2500))) {
+  const head = (xmlText || '').slice(0, 2500);
+  if (/sgcaptcha|cf-challenge|__cf_chl_|just a moment\.\.\./i.test(head)) {
+    throw new Error(
+      'Upstream returned an anti-bot verification challenge page instead of an RSS/Atom XML feed.'
+    );
+  }
+  if (!xmlText || !/<(rss|feed|rdf:RDF)\b/i.test(head)) {
     throw new Error('Response is not a valid RSS 2.0, RDF, or Atom XML feed.');
   }
 
@@ -454,6 +465,11 @@ export const GNewsApiProvider: NewsApiProvider = {
   },
 };
 
+// Cooldown guard for Mediastack to avoid exhausting quota on 429/403 responses
+let mediastackCooldownUntil = 0;
+
+export const MEDIASTACK_API_ENDPOINT = 'https://api.mediastack.com/v1/news';
+
 export const MediastackApiProvider: NewsApiProvider = {
   key: 'mediastack',
   displayName: 'Mediastack API (Pluggable Adapter)',
@@ -467,10 +483,20 @@ export const MediastackApiProvider: NewsApiProvider = {
       throw new Error('MEDIASTACK_API_KEY is not configured in server environment variables.');
     }
 
-    const url = new URL('http://api.mediastack.com/v1/news');
+    if (Date.now() < mediastackCooldownUntil) {
+      throw new Error('Mediastack API quota cooldown active to respect provider rate limits.');
+    }
+
+    // Always use HTTPS so API credentials are encrypted in transit.
+    const url = new URL(MEDIASTACK_API_ENDPOINT);
     url.searchParams.set('access_key', apiKey);
     url.searchParams.set('languages', 'en');
-    url.searchParams.set('keywords', 'education,university,scholarship,JAMB,WAEC');
+    url.searchParams.set(
+      'keywords',
+      source.country === 'Nigeria'
+        ? 'education,university,scholarship,JAMB,WAEC'
+        : 'education,university,scholarship,higher education,research'
+    );
     url.searchParams.set('limit', '10');
     if (source.country === 'Nigeria') {
       url.searchParams.set('countries', 'ng');
@@ -483,10 +509,18 @@ export const MediastackApiProvider: NewsApiProvider = {
         signal: controller.signal,
         headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
       });
+      if (resp.status === 429 || resp.status === 403) {
+        mediastackCooldownUntil = Date.now() + 60 * 60 * 1000;
+        throw new Error(`Mediastack API rate limit or plan restriction (${resp.status}). Cooldown engaged.`);
+      }
+      if (resp.status === 401) {
+        throw new Error('Mediastack API authentication failed (401). Verify MEDIASTACK_API_KEY in server secrets.');
+      }
       if (!resp.ok) {
         throw new Error(`Mediastack API HTTP ${resp.status}`);
       }
       const json = (await resp.json()) as {
+        error?: { code?: string; message?: string };
         data?: Array<{
           title?: string;
           description?: string;
@@ -497,6 +531,18 @@ export const MediastackApiProvider: NewsApiProvider = {
           country?: string;
         }>;
       };
+      if (json.error) {
+        const code = String(json.error.code || 'api_error');
+        if (/rate_limit|usage_limit|https_access_restricted/i.test(code)) {
+          mediastackCooldownUntil = Date.now() + 60 * 60 * 1000;
+        }
+        throw new Error(
+          redactCredential(
+            `Mediastack API error (${code}): ${json.error.message || 'Unknown error'}`,
+            apiKey
+          )
+        );
+      }
       return (json.data || [])
         .filter((item) => item.title && item.url && /^https?:\/\//i.test(item.url))
         .map((item) => ({
@@ -511,6 +557,9 @@ export const MediastackApiProvider: NewsApiProvider = {
           country_hint: item.country === 'ng' ? 'Nigeria' : source.country,
         }));
     } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new Error(`Mediastack API request timed out after ${FETCH_TIMEOUT_MS}ms.`);
+      }
       const msg = err instanceof Error ? err.message : String(err);
       throw new Error(redactCredential(msg, apiKey));
     } finally {

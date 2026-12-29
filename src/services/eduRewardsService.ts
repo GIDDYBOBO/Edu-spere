@@ -27,6 +27,13 @@ import {
   RewardRedemption,
   UserProfile,
 } from '../types';
+import {
+  assertValidServerGradedAssessment,
+  type ServerAttestedLearningSummary,
+  type ServerGradedAssessmentResult,
+} from './academyAssessmentGuard';
+
+export type { ServerAttestedLearningSummary, ServerGradedAssessmentResult };
 
 function tsToIso(val: unknown): string {
   if (!val) return '';
@@ -346,16 +353,6 @@ export async function markCourseLessonCompleteInFirestore(
   }
 }
 
-export interface ServerGradedAssessmentResult {
-  scorePercent: number;
-  correctCount: number;
-  totalQuestions: number;
-  passScorePercent: number;
-  passed: boolean;
-  canonicalActivityId: string;
-  persistenceMode: 'firestore_atomic' | 'in_memory_session_only';
-}
-
 export async function submitServerGradedAssessment(params: {
   assessmentType: 'course_assessment' | 'practice_quiz';
   activityId: string;
@@ -388,30 +385,114 @@ export async function submitServerGradedAssessment(params: {
     totalQuestions?: number;
     passScorePercent?: number;
     passed?: boolean;
+    questionResults?: Record<string, boolean>;
     canonicalActivityId?: string;
+    attestation?: ServerAttestedLearningSummary | null;
     persistenceMode?: 'firestore_atomic' | 'in_memory_session_only';
   };
   if (!resp.ok || !json.ok || typeof json.scorePercent !== 'number') {
     throw new Error(json.error || 'Unable to verify assessment answers on server.');
   }
-  return {
+
+  const normalizedResults: Record<string, boolean> = {};
+  if (json.questionResults && typeof json.questionResults === 'object') {
+    for (const [k, v] of Object.entries(json.questionResults)) {
+      normalizedResults[k] = Boolean(v);
+    }
+  }
+
+  const result: ServerGradedAssessmentResult = {
     scorePercent: json.scorePercent,
     correctCount: Number(json.correctCount || 0),
     totalQuestions: Number(json.totalQuestions || 0),
     passScorePercent: Number(json.passScorePercent || 0),
     passed: Boolean(json.passed),
+    questionResults: normalizedResults,
     canonicalActivityId: String(json.canonicalActivityId || ''),
+    attestation: json.attestation || null,
     persistenceMode: json.persistenceMode || 'in_memory_session_only',
+  };
+
+  if (result.passed && (!result.attestation || !result.attestation.attestationSignature)) {
+    throw new Error(
+      'Server graded the assessment as passing but did not return a valid attestation signature.'
+    );
+  }
+
+  return result;
+}
+
+export async function verifyAttestationWithServer(
+  serverGrade: ServerGradedAssessmentResult,
+  expectedCanonicalActivityId: string
+): Promise<{
+  verified: true;
+  authority: 'server_hmac_sha256';
+  persistenceMode: 'firestore_atomic' | 'in_memory_session_only';
+  attestationId: string;
+}> {
+  const currentUser = auth?.currentUser;
+  if (!currentUser) {
+    throw new Error('Please sign in with Google before verifying your assessment attestation.');
+  }
+  if (!serverGrade.attestation) {
+    throw new Error('No server attestation record found to verify.');
+  }
+  const idToken = await currentUser.getIdToken();
+  const resp = await fetch('/api/academy/verify-attestation', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      attestation: serverGrade.attestation,
+      canonicalActivityId: expectedCanonicalActivityId,
+    }),
+  });
+  const json = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    verified?: boolean;
+    error?: string;
+    authority?: 'server_hmac_sha256';
+    persistenceMode?: 'firestore_atomic' | 'in_memory_session_only';
+    attestationId?: string;
+  };
+  if (!resp.ok || !json.ok || !json.verified) {
+    throw new Error(
+      json.error || 'Server rejected learning attestation during cryptographic verification.'
+    );
+  }
+  return {
+    verified: true,
+    authority: json.authority || 'server_hmac_sha256',
+    persistenceMode: json.persistenceMode || 'in_memory_session_only',
+    attestationId: String(json.attestationId || serverGrade.attestation.attestationId),
   };
 }
 
 export async function completeCourseAndIssueCertificate(
   course: LearningCourse,
-  scorePercent: number,
+  serverGrade: ServerGradedAssessmentResult,
   actor: UserProfile
-): Promise<{ passed: boolean; certificate?: CourseCertificate; eduAwarded: number }> {
-  const passed = scorePercent >= course.passScorePercent;
+): Promise<{
+  passed: boolean;
+  certificate?: CourseCertificate;
+  eduAwarded: number;
+  provisionalClientRecord?: boolean;
+}> {
   const uid = actor.id;
+  // Preflight client shape check only; cryptographic check runs on backend below.
+  const validated = assertValidServerGradedAssessment({
+    serverGrade,
+    uid,
+    expectedCanonicalActivityId: `course:${course.id}`,
+    expectedPassScorePercent: course.passScorePercent,
+    expectedRewardEdu: course.rewardEdu,
+  });
+
+  const scorePercent = validated.scorePercent;
+  const passed = validated.passed;
   const enrollmentId = `${uid}__${course.id}`;
   const certId = `${uid}__${course.id}`;
   const enrollmentRef = doc(db, 'course_enrollments', enrollmentId);
@@ -446,6 +527,10 @@ export async function completeCourseAndIssueCertificate(
     }
     return { passed: false, eduAwarded: 0 };
   }
+
+  // Enforce server-side cryptographic HMAC, UID, expiry, and single-use nonce verification
+  // BEFORE creating any provisional demo certificate or EDU ledger entry.
+  await verifyAttestationWithServer(serverGrade, `course:${course.id}`);
 
   await ensureEduWalletExists(uid);
 
@@ -508,7 +593,7 @@ export async function completeCourseAndIssueCertificate(
 
         const currentBal = walletSnap.exists() ? Number(walletSnap.data().balance || 0) : 0;
         const currentEarned = walletSnap.exists() ? Number(walletSnap.data().totalEarned || 0) : 0;
-        eduAwarded = course.rewardEdu;
+        eduAwarded = validated.eduAwarded;
 
         tx.set(txRef, {
           id: txRef.id,
@@ -559,7 +644,12 @@ export async function completeCourseAndIssueCertificate(
       }
     });
 
-    return { passed: true, certificate: issuedCert, eduAwarded };
+    return {
+      passed: true,
+      certificate: issuedCert,
+      eduAwarded,
+      provisionalClientRecord: true,
+    };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `certificates/${certId}`);
   }
@@ -567,15 +657,33 @@ export async function completeCourseAndIssueCertificate(
 
 export async function completePracticeQuizInFirestore(
   quiz: PracticeQuiz,
-  scorePercent: number,
+  serverGrade: ServerGradedAssessmentResult,
   actor: UserProfile
-): Promise<{ passed: boolean; eduAwarded: number; alreadyClaimed: boolean }> {
-  const passed = scorePercent >= quiz.passScorePercent;
-  if (!passed) {
+): Promise<{
+  passed: boolean;
+  eduAwarded: number;
+  alreadyClaimed: boolean;
+  provisionalClientRecord?: boolean;
+}> {
+  const uid = actor.id;
+  // Preflight client shape check only; cryptographic check runs on backend below.
+  const validated = assertValidServerGradedAssessment({
+    serverGrade,
+    uid,
+    expectedCanonicalActivityId: `quiz:${quiz.id}`,
+    expectedPassScorePercent: quiz.passScorePercent,
+    expectedRewardEdu: quiz.rewardEdu,
+  });
+
+  if (!validated.passed) {
     return { passed: false, eduAwarded: 0, alreadyClaimed: false };
   }
 
-  const uid = actor.id;
+  // Enforce server-side cryptographic HMAC, UID, expiry, and single-use nonce verification
+  // BEFORE creating any provisional demo quiz attempt or EDU ledger entry.
+  await verifyAttestationWithServer(serverGrade, `quiz:${quiz.id}`);
+
+  const scorePercent = validated.scorePercent;
   await ensureEduWalletExists(uid);
 
   const attemptId = `${uid}__${quiz.id}`;
@@ -598,7 +706,7 @@ export async function completePracticeQuizInFirestore(
         return;
       }
 
-      eduAwarded = quiz.rewardEdu;
+      eduAwarded = validated.eduAwarded;
       const currentBal = walletSnap.exists() ? Number(walletSnap.data().balance || 0) : 0;
       const currentEarned = walletSnap.exists() ? Number(walletSnap.data().totalEarned || 0) : 0;
 
@@ -632,7 +740,7 @@ export async function completePracticeQuizInFirestore(
       });
     });
 
-    return { passed: true, eduAwarded, alreadyClaimed };
+    return { passed: true, eduAwarded, alreadyClaimed, provisionalClientRecord: true };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `quiz_attempts/${attemptId}`);
   }

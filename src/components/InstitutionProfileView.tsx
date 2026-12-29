@@ -33,6 +33,10 @@ import { getRegulatoryAccreditationStatus } from '../services/institutionService
 import { fetchPublicProfilesForSchool } from '../services/firestoreInstitutionService';
 import { MEDIA_ASSETS, resolveImageUrl } from '../lib/media';
 import { CampusTourCarousel } from './CampusTourCarousel';
+import {
+  getInstitutionEmailDisplay,
+  getInstitutionPhoneDisplay,
+} from '../utils/contactVerification';
 
 export const InstitutionProfileView: React.FC = () => {
   const {
@@ -727,22 +731,45 @@ export const InstitutionProfileView: React.FC = () => {
                   <div className="flex items-start gap-2.5">
                     <Mail className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
                     <div>
-                      <span className="text-slate-500 block">Official Email</span>
+                      <span className="text-slate-500 block">
+                        Institutional Email
+                        {getInstitutionEmailDisplay(institution).state !== 'verified' && (
+                          <span className="ml-1.5 text-[10px] font-semibold text-amber-700 uppercase">
+                            · {getInstitutionEmailDisplay(institution).badgeText}
+                          </span>
+                        )}
+                      </span>
                       <span className={institution.email ? 'text-slate-900 font-mono' : 'text-slate-500 italic'}>
                         {institution.email || 'Information has not yet been verified or published.'}
                       </span>
                     </div>
                   </div>
 
-                  <div className="flex items-start gap-2.5">
-                    <Phone className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
-                    <div>
-                      <span className="text-slate-500 block">Official Telephone</span>
-                      <span className={institution.phone ? 'text-slate-900 font-mono' : 'text-slate-500 italic'}>
-                        {institution.phone || 'Information has not yet been verified or published.'}
-                      </span>
-                    </div>
-                  </div>
+                  {(() => {
+                    const phoneDisplay = getInstitutionPhoneDisplay(institution);
+                    return (
+                      <div className="flex items-start gap-2.5">
+                        <Phone className={`w-4 h-4 shrink-0 mt-0.5 ${phoneDisplay.state === 'verified' ? 'text-teal-700' : 'text-amber-600'}`} />
+                        <div>
+                          <span className="text-slate-500 block">
+                            Official Telephone
+                            <span
+                              className={`ml-1.5 text-[10px] font-semibold uppercase ${
+                                phoneDisplay.state === 'verified' ? 'text-emerald-700' : 'text-amber-700'
+                              }`}
+                            >
+                              · {phoneDisplay.badgeText}
+                            </span>
+                          </span>
+                          {phoneDisplay.value ? (
+                            <span className="text-slate-900 font-mono">{phoneDisplay.value}</span>
+                          ) : (
+                            <span className="text-slate-500 italic">{phoneDisplay.helperText}</span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   <div className="flex items-start gap-2.5">
                     <Globe className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
@@ -777,10 +804,15 @@ export const InstitutionProfileView: React.FC = () => {
                   )}
                   <span>
                     {institution.verificationStatus === 'verified'
-                      ? 'Verified Educational Entity'
+                      ? 'Accredited Directory Record'
                       : VERIFICATION_STATUS_LABELS[institution.verificationStatus] || 'Pending Editorial Verification'}
                   </span>
                 </div>
+                {getInstitutionPhoneDisplay(institution).state !== 'verified' && (
+                  <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5 text-[11px]">
+                    Contact verification notice: telephone and email details are not yet independently verified. Use the official website link above to confirm direct contact channels.
+                  </p>
+                )}
                 <p className="text-slate-600">
                   Source Reference:{' '}
                   <strong>{institution.sourceReference?.name || institution.accreditationBody || 'Information has not yet been verified or published.'}</strong>

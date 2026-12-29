@@ -8,6 +8,7 @@ import {
   redeemRewardInFirestore,
 } from '../services/eduRewardsService';
 import { MeIdentitySection } from './MeIdentitySection';
+import { MeRewardRegistryCard } from './MeRewardRegistryCard';
 import {
   Coins,
   Gift,
@@ -152,7 +153,7 @@ export const EduWalletView: React.FC = () => {
         <section className="hero-card-centered">
           <div className="flex items-center justify-center flex-wrap gap-2 text-xs font-semibold uppercase tracking-wider text-amber-300">
             <Coins className="w-4 h-4" />
-            <span>EduSphere Rewards Economy · Live Cloud Firestore Ledger</span>
+            <span>EduSphere Rewards Economy · Provisional Off-Chain Demo Ledger</span>
           </div>
           <h1 className="text-2xl sm:text-4xl font-bold tracking-tight">
             {balance.toLocaleString()} EDU Available
@@ -331,15 +332,16 @@ export const EduWalletView: React.FC = () => {
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs text-slate-700 flex items-start gap-2.5">
                 <ShieldCheck className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
                 <div>
-                  <strong className="text-slate-900">Edu Token (EDU) vs. Testnet MEC:</strong>{' '}
-                  Your <strong>EDU balance ({balance.toLocaleString()} EDU)</strong> above consists of internal off-chain EduSphere academic reward points stored in Cloud Firestore. Below, your <strong>Meta Earth Testnet (mechain_400-1)</strong> connection reads real public testnet <strong className="font-mono">MEC</strong> balances and blockchain transactions with zero monetary value.
+                  <strong className="text-slate-900">Provisional EDU Points vs. Testnet MEC:</strong>{' '}
+                  Your <strong>EDU balance ({balance.toLocaleString()} EDU)</strong> above reflects internal off-chain hackathon demo points stored in Cloud Firestore preview storage (not issued blockchain rewards). Below, your <strong>Meta Earth Testnet (mechain_400-1)</strong> connection reads real public testnet <strong className="font-mono">MEC</strong> balances and blockchain transactions with zero monetary value.
                 </div>
               </div>
               <MeIdentitySection compact />
+              <MeRewardRegistryCard />
             </div>
           </div>
 
-          {/* Right Col: Immutable Ledger */}
+          {/* Right Col: Provisional Ledger */}
           <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-sm text-xs">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h2 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">

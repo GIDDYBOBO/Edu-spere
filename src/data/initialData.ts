@@ -8,6 +8,7 @@ import {
 } from '../types';
 import { MEDIA_ASSETS } from '../lib/media';
 import { REGISTRY_BATCH_INSTITUTIONS } from './registryBatches';
+import { isPlaceholderPhoneNumber } from '../utils/contactVerification';
 
 const FLAGSHIP_INSTITUTIONS: Institution[] = [
   {
@@ -421,7 +422,21 @@ const FLAGSHIP_INSTITUTIONS: Institution[] = [
 const seenIds = new Set<string>();
 const seenSlugs = new Set<string>();
 export const INITIAL_INSTITUTIONS: Institution[] = [
-  ...FLAGSHIP_INSTITUTIONS,
+  ...FLAGSHIP_INSTITUTIONS.map((inst) => {
+    const hasPlaceholderPhone = isPlaceholderPhoneNumber(inst.phone);
+    return {
+      ...inst,
+      phone: hasPlaceholderPhone ? '' : inst.phone,
+      contactVerification: inst.contactVerification ?? {
+        phone: hasPlaceholderPhone ? 'placeholder' : 'unverified',
+        email: 'unverified',
+        website: inst.websiteUrl ? 'verified' : 'unverified',
+        note: hasPlaceholderPhone
+          ? 'Seeded telephone placeholder withheld; verify official contact directly on the institutional website.'
+          : 'Directory contact details have not yet been independently verified.',
+      },
+    };
+  }),
   ...REGISTRY_BATCH_INSTITUTIONS,
 ].filter((inst) => {
   if (seenIds.has(inst.id) || seenSlugs.has(inst.slug)) return false;
@@ -481,7 +496,15 @@ export const INITIAL_SCHOLARSHIPS: Scholarship[] = [
     title: 'MTN Foundation Science & Technology Scholarship (MTNF-STS)',
     providerName: 'MTN Nigeria Foundation',
     providerType: 'Corporate Foundation',
+    countryOfOrigin: 'Nigeria',
+    eligibleCountries: ['Nigeria'],
+    studyDestination: ['Nigeria'],
+    eligibleFields: ['STEM', 'Science & Technology'],
     educationLevels: ['300 Level Undergraduate (Public Tertiary)'],
+    fundingType: 'partial',
+    fundingAmount: 300000,
+    currency: 'NGN',
+    isFullyFunded: false,
     coverage: '₦300,000 Annual Tuition & Upkeep Grant until Graduation',
     amountDescription: '₦300,000 / academic session',
     eligibilityCriteria: [
@@ -490,14 +513,27 @@ export const INITIAL_SCHOLARSHIPS: Scholarship[] = [
     ],
     deadline: '2026-06-30',
     applicationUrl: 'https://www.mtn.ng/foundation/scholarships/',
-    isVerified: true,
+    sourceName: 'MTN Nigeria Foundation Official Portal',
+    sourceUrl: 'https://www.mtn.ng/foundation/scholarships/',
+    lastUpdated: '2026-03-01',
+    verificationStatus: 'unverified',
+    recordType: 'opportunity',
+    verificationNote:
+      'Preserved for historical reference. Verify next cycle opening dates and amounts directly on the official MTN Foundation portal.',
+    isVerified: false,
   },
   {
     id: 'sch-ptdf-oss',
     title: 'PTDF Overseas & In-Country Postgraduate Scholarship Scheme',
     providerName: 'Petroleum Technology Development Fund (PTDF)',
     providerType: 'Federal Government',
+    countryOfOrigin: 'Nigeria',
+    eligibleCountries: ['Nigeria'],
+    studyDestination: ['Nigeria', 'United Kingdom', 'Germany', 'France', 'Malaysia'],
+    eligibleFields: ['Engineering', 'Petroleum & Energy', 'Sciences'],
     educationLevels: ['M.Sc.', 'PhD'],
+    fundingType: 'full',
+    isFullyFunded: true,
     coverage: 'Full Tuition, Return Flight, Living Stipend & Research Bench Fees',
     amountDescription: 'Full Scholarship',
     eligibilityCriteria: [
@@ -506,14 +542,29 @@ export const INITIAL_SCHOLARSHIPS: Scholarship[] = [
     ],
     deadline: '2026-05-15',
     applicationUrl: 'https://scholarship.ptdf.gov.ng/',
-    isVerified: true,
+    sourceName: 'PTDF Official Scholarship Portal',
+    sourceUrl: 'https://scholarship.ptdf.gov.ng/',
+    lastUpdated: '2026-03-01',
+    verificationStatus: 'unverified',
+    recordType: 'opportunity',
+    verificationNote:
+      'Preserved for historical reference. Verify next cycle opening dates and requirements directly on the official PTDF portal.',
+    isVerified: false,
   },
   {
     id: 'sch-nnpc-total',
     title: 'NNPC / TotalEnergies National Merit Scholarship',
     providerName: 'TotalEnergies EP Nigeria & NNPC JV',
     providerType: 'Corporate Foundation',
+    countryOfOrigin: 'Nigeria',
+    eligibleCountries: ['Nigeria'],
+    studyDestination: ['Nigeria'],
+    eligibleFields: ['All Fields'],
     educationLevels: ['100 Level & 200 Level Undergraduates'],
+    fundingType: 'partial',
+    fundingAmount: 200000,
+    currency: 'NGN',
+    isFullyFunded: false,
     coverage: 'Annual Tuition & Academic Support Award',
     amountDescription: '₦200,000 / year',
     eligibilityCriteria: [
@@ -522,7 +573,14 @@ export const INITIAL_SCHOLARSHIPS: Scholarship[] = [
     ],
     deadline: '2026-07-15',
     applicationUrl: 'https://scholarships.totalenergies.com/',
-    isVerified: true,
+    sourceName: 'TotalEnergies Official Scholarships Portal',
+    sourceUrl: 'https://scholarships.totalenergies.com/',
+    lastUpdated: '2026-03-01',
+    verificationStatus: 'unverified',
+    recordType: 'opportunity',
+    verificationNote:
+      'Preserved for historical reference. Verify next cycle opening dates and eligibility directly on the official TotalEnergies portal.',
+    isVerified: false,
   },
 ];
 

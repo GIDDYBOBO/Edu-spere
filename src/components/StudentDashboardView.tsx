@@ -45,6 +45,7 @@ import {
   History,
   ArrowUpRight,
   ArrowDownRight,
+  Snowflake,
 } from 'lucide-react';
 
 type DashboardPanel = 'overview' | 'watchlist' | 'certificates' | 'activity';
@@ -322,6 +323,13 @@ export const StudentDashboardView: React.FC = () => {
       icon: Gift,
       active: false,
       onClick: () => setCurrentTab('rewards'),
+    },
+    {
+      id: 'play',
+      label: 'Play & Recharge',
+      icon: Snowflake,
+      active: false,
+      onClick: () => setCurrentTab('play'),
     },
     {
       id: 'certificates',
@@ -1172,10 +1180,10 @@ export const StudentDashboardView: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
                   <div>
                     <h2 className="text-lg font-bold text-slate-900">
-                      My Verified Certificates ({userCertificates.length})
+                      My Course Certificates (Preview · {userCertificates.length})
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Earned by completing courses and passing mastery exams in the Learning Academy.
+                      Provisional off-chain completion certificates earned from server-graded Learning Academy exams.
                     </p>
                   </div>
                   <button
@@ -1190,7 +1198,7 @@ export const StudentDashboardView: React.FC = () => {
                 {userCertificates.length === 0 ? (
                   <div className="py-10 text-center space-y-3">
                     <p className="text-xs text-slate-500 max-w-md mx-auto">
-                      You have not earned a certificate yet. Complete any course in the Learning Academy and score 70% or higher to earn your verifiable certificate and EDU bonus.
+                      You have not earned a certificate yet. Complete any course in the Learning Academy and score 70% or higher to earn a provisional demo certificate and EDU bonus.
                     </p>
                     <button
                       type="button"

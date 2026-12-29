@@ -28,6 +28,7 @@ export const Header: React.FC = () => {
   const secondaryNavItems: { label: string; tab: NavigationTab }[] = [
     { label: 'Learning & Quizzes', tab: 'academy' },
     { label: 'Edu Token Rewards', tab: 'rewards' },
+    { label: 'Play & Recharge', tab: 'play' },
     { label: 'Academic Resources', tab: 'resources' },
     { label: 'Community', tab: 'community' },
     { label: 'Students & Lecturers', tab: 'students' },

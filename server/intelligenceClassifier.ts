@@ -151,7 +151,7 @@ const INSTITUTION_MATCHERS: InstitutionMatcher[] = [
   },
 ];
 
-// Strong academic & educational core signals
+// Strong academic & educational core signals (Nigerian + International)
 const STRONG_EDU_TERMS: RegExp[] = [
   /\b(jamb|utme|de|direct entry|caps)\b/i,
   /\b(waec|neco|nabteb|wassce|ssce|bece|jsce)\b/i,
@@ -164,15 +164,18 @@ const STRONG_EDU_TERMS: RegExp[] = [
   /\b(asuu|asup|coeasu|naat|ssanu|nasu|student union)\b/i,
   /\b(undergraduate|postgraduate|masters|phd|doctoral|b\.sc|hnd|nce|nd)\b/i,
   /\b(edtech|e-learning|online learning|mooc|stem education|literacy|teacher training)\b/i,
-  /\b(primary school|secondary school|unity college|boarding school|headteacher)\b/i,
+  /\b(primary school|secondary school|high school|unity college|boarding school|headteacher)\b/i,
+  /\b(higher education|international education|study abroad|student recruitment|student visa)\b/i,
+  /\b(special educational needs|school staff|school inspection|ofsted|schooling|back to school)\b/i,
+  /\b(education reform|education minister|ministry of education|department for education|vocational|apprenticeship)\b/i,
 ];
 
 // Moderate education indicators
 const MODERATE_EDU_TERMS: RegExp[] = [
-  /\b(students?|lecturers?|professors?|teachers?|pupils?|educators?)\b/i,
-  /\b(campus|faculty|department|degree|diploma|certificate|research|grant)\b/i,
+  /\b(students?|lecturers?|professors?|teachers?|pupils?|educators?|trainees?|schoolchildren)\b/i,
+  /\b(campus|faculty|department|degree|diploma|certificate|research|grant|revision)\b/i,
   /\b(exam|examination|timetable|result|transcript|nysc|siwes)\b/i,
-  /\b(learning|classroom|textbook|library|laboratory)\b/i,
+  /\b(learning|classroom|textbook|library|laboratory|schools?|academics?|educat(?:ion|ional|ing))\b/i,
 ];
 
 // Strong exclusion topics when education is absent or incidental

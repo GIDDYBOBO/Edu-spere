@@ -1,13 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { Search, CheckCircle2 } from 'lucide-react';
+import { GLOBAL_ADMISSION_SYSTEMS } from '../data/globalAdmissions';
+import { Search, CheckCircle2, ExternalLink, Globe, ShieldCheck } from 'lucide-react';
 
 export const AdmissionsJambView: React.FC = () => {
   const { publicInstitutions, openInstitutionProfile } = useApp();
   const [searchTerm, setSearchTerm] = useState('');
   const [sectorFilter, setSectorFilter] = useState('all');
+  const [selectedCountryCode, setSelectedCountryCode] = useState('NG');
   const [page, setPage] = useState(1);
   const pageSize = 20;
+
+  const selectedSystem =
+    GLOBAL_ADMISSION_SYSTEMS.find((s) => s.countryCode === selectedCountryCode) ||
+    GLOBAL_ADMISSION_SYSTEMS[0];
 
   const admissionInstitutions = useMemo(() => {
     return publicInstitutions.filter((inst) => {
@@ -269,6 +275,132 @@ export const AdmissionsJambView: React.FC = () => {
             </div>
           )}
         </div>
+
+        {/* GLOBAL & NIGERIAN ADMISSIONS FRAMEWORKS */}
+        <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-5">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-200 pb-4">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <Globe className="w-4 h-4 text-teal-700" />
+                <span>Official Examination Portals &amp; International Frameworks</span>
+              </h2>
+              <p className="text-xs text-slate-500">
+                Nigeria remains EduSphere&apos;s primary verified market. Other country systems are structured as reference frameworks — not claimed as live API integrations.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {GLOBAL_ADMISSION_SYSTEMS.map((sys) => (
+                <button
+                  key={sys.countryCode}
+                  type="button"
+                  onClick={() => setSelectedCountryCode(sys.countryCode)}
+                  className={`px-3 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
+                    selectedCountryCode === sys.countryCode
+                      ? 'bg-teal-700 text-white'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  {sys.countryName}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <strong className="text-base text-slate-900">{selectedSystem.countryName}</strong>
+                <span className="text-slate-500">· {selectedSystem.region}</span>
+              </div>
+              <span
+                className={`px-2 py-0.5 rounded border text-[11px] font-semibold inline-flex items-center gap-1 ${
+                  selectedSystem.status === 'active_primary'
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-slate-100 text-slate-700 border-slate-200'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>
+                  {selectedSystem.status === 'active_primary'
+                    ? 'Primary Official Links Checked'
+                    : 'Reference Framework Only'}
+                </span>
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="border border-slate-200 rounded-xl p-4 space-y-2.5">
+                <h3 className="font-bold text-slate-900 text-sm">Examination Bodies</h3>
+                <div className="space-y-2.5">
+                  {selectedSystem.examBodies.map((body) => (
+                    <div key={body.acronym} className="space-y-0.5 border-b border-slate-100 pb-2 last:border-b-0 last:pb-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <strong className="text-slate-900">{body.acronym} — {body.name}</strong>
+                        <a
+                          href={body.officialUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-teal-700 hover:text-teal-900 font-semibold inline-flex items-center gap-1 shrink-0"
+                        >
+                          <span>Official</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                      <p className="text-slate-600 leading-relaxed">{body.purpose}</p>
+                      {body.feedStatus && (
+                        <p className="text-[11px] text-slate-500">Data access: {body.feedStatus}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="border border-slate-200 rounded-xl p-4 space-y-2.5">
+                <h3 className="font-bold text-slate-900 text-sm">Admission Platforms &amp; Portals</h3>
+                <div className="space-y-2.5">
+                  {selectedSystem.admissionPlatforms.map((platform) => (
+                    <div key={platform.name} className="space-y-0.5 border-b border-slate-100 pb-2 last:border-b-0 last:pb-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <strong className="text-slate-900">{platform.name}</strong>
+                        <a
+                          href={platform.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-teal-700 hover:text-teal-900 font-semibold inline-flex items-center gap-1 shrink-0"
+                        >
+                          <span>{platform.isProtectedCandidatePortal ? 'Login Portal' : 'Open'}</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                      <p className="text-slate-600 leading-relaxed">{platform.accessNote}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <strong className="text-slate-900 block">Qualification Framework &amp; Calendar</strong>
+                <p className="text-slate-600 leading-relaxed">{selectedSystem.qualificationFramework}</p>
+                <p className="text-slate-500 leading-relaxed">{selectedSystem.academicCalendarNote}</p>
+              </div>
+              <div className="space-y-1.5">
+                <strong className="text-slate-900 block">Application Procedure</strong>
+                <ul className="list-disc list-inside space-y-1 text-slate-600">
+                  {selectedSystem.applicationProcedures.map((step, i) => (
+                    <li key={i}>{step}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 pt-1">
+              <span>{selectedSystem.dataCaveat}</span>
+              <span className="font-mono tabular-nums">Last checked: {selectedSystem.lastUpdated}</span>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
   );

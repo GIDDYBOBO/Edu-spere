@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { resolveProjectRoot } from './server/appPaths.ts';
 import { intelligenceEngine } from './server/intelligenceEngine.ts';
 import {
   requireCentralAdmin,
@@ -16,8 +17,16 @@ import {
   handleAdminAuthStatus,
   handleAdminAuthVerify,
 } from './server/adminSecurity.ts';
+import { checkRateLimit } from './server/rateLimit.ts';
 import {
-  checkRateLimit,
+  DEFAULT_SCHOLARSHIP_PROVIDERS,
+  OFFICIAL_SCHOLARSHIP_PORTAL_DIRECTORY,
+  aggregateScholarshipProviders,
+  validateCuratedScholarshipSubmission,
+  type AggregatedScholarshipResult,
+} from './server/scholarshipProviders.ts';
+import { GLOBAL_ADMISSION_SYSTEMS } from './src/data/globalAdmissions.ts';
+import {
   createWalletChallenge,
   disconnectWalletForUid,
   getMeAddressTransactions,
@@ -40,6 +49,7 @@ import {
 } from './server/rewardRegistry.ts';
 import {
   submitAndAttestLearningAssessment,
+  verifySubmittedLearningAttestation,
   type LearningAssessmentType,
 } from './server/learningAttestation.ts';
 import type {
@@ -52,7 +62,8 @@ import type {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT || 3000);
+const parsedPort = Number(process.env.PORT);
+const PORT = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 3000;
 const MODEL_NAME = 'gemini-4-hydrogen';
 
 interface CandidateInstitutionPayload {
@@ -284,196 +295,11 @@ const refineResponseSchema = {
   required: ['answer', 'suggestedFollowUps'],
 };
 
-const SCHOLARSHIP_FEED_BASE = 'https://www.scholarshipregion.com/wp-json/wp/v2';
 const SCHOLARSHIP_CACHE_TTL_MS = 15 * 60 * 1000;
 
-export type ScholarshipTierCategory =
-  | 'Secondary School'
-  | 'Undergraduate & Tertiary'
-  | 'Internships'
-  | 'Masters'
-  | 'PhD'
-  | 'Research & Other';
-
-export interface LiveScholarshipFeedItem {
-  id: string;
-  title: string;
-  summary: string;
-  link: string;
-  publishedAt: string;
-  categories: string[];
-  tierCategory: ScholarshipTierCategory;
-  priorityOrder: number;
-  imageUrl?: string;
-  sourceName: string;
-}
-
-let cachedLiveScholarships: {
-  fetchedAt: string;
+let cachedLiveScholarships: (AggregatedScholarshipResult & {
   expiresAt: number;
-  items: LiveScholarshipFeedItem[];
-} | null = null;
-
-function decodeHtmlEntities(input: string): string {
-  const named: Record<string, string> = {
-    '&amp;': '&',
-    '&lt;': '<',
-    '&gt;': '>',
-    '&quot;': '"',
-    '&#39;': "'",
-    '&apos;': "'",
-    '&nbsp;': ' ',
-    '&ndash;': '–',
-    '&mdash;': '—',
-    '&rsquo;': '’',
-    '&lsquo;': '‘',
-    '&rdquo;': '”',
-    '&ldquo;': '“',
-    '&hellip;': '…',
-  };
-  return input
-    .replace(/&#(\d+);/g, (_m, code) => {
-      const n = Number(code);
-      return Number.isFinite(n) ? String.fromCharCode(n) : '';
-    })
-    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
-      const n = parseInt(hex, 16);
-      return Number.isFinite(n) ? String.fromCharCode(n) : '';
-    })
-    .replace(/&[a-zA-Z0-9]+;/g, (entity) => named[entity] ?? entity);
-}
-
-function stripHtmlToPlainText(html: string): string {
-  return decodeHtmlEntities(String(html || '').replace(/<[^>]*>/g, ' '))
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function classifyScholarshipTier(
-  title: string,
-  summary: string,
-  categories: string[]
-): { tierCategory: ScholarshipTierCategory; priorityOrder: number } {
-  const haystack = `${title} ${summary} ${categories.join(' ')}`.toLowerCase();
-
-  if (/\b(secondary|high school|ssce|waec|neco|junior secondary|jss|sss)\b/.test(haystack)) {
-    return { tierCategory: 'Secondary School', priorityOrder: 1 };
-  }
-  if (
-    /\b(undergraduate|bachelor|b\.sc|bsc|b\.eng|hnd|polytechnic|tertiary|college student|first degree|100 level|200 level|300 level|jupeb)\b/.test(
-      haystack
-    )
-  ) {
-    return { tierCategory: 'Undergraduate & Tertiary', priorityOrder: 2 };
-  }
-  if (/\b(intern|internship|siwes|industrial training|graduate trainee|apprenticeship)\b/.test(haystack)) {
-    return { tierCategory: 'Internships', priorityOrder: 3 };
-  }
-  if (/\b(master|masters|m\.sc|msc|mba|postgraduate diploma)\b/.test(haystack)) {
-    return { tierCategory: 'Masters', priorityOrder: 4 };
-  }
-  if (/\b(phd|doctoral|doctorate|d\.phil)\b/.test(haystack)) {
-    return { tierCategory: 'PhD', priorityOrder: 5 };
-  }
-  return { tierCategory: 'Research & Other', priorityOrder: 6 };
-}
-
-async function fetchWpPosts(url: string): Promise<any[]> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8500);
-  try {
-    const resp = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        'User-Agent': 'EduSphereNigeria/1.0 (+https://edusphere.ng)',
-        Accept: 'application/json',
-      },
-    });
-    if (!resp.ok) {
-      throw new Error(`HTTP ${resp.status}`);
-    }
-    const json = await resp.json();
-    return Array.isArray(json) ? json : [];
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-async function loadLiveScholarshipsFromSource(): Promise<LiveScholarshipFeedItem[]> {
-  // Fetch general latest posts plus category/search-focused batches for Secondary, Undergrad & Internships
-  const [latestPosts, secondaryPosts, undergradPosts, internshipPosts] = await Promise.allSettled([
-    fetchWpPosts(`${SCHOLARSHIP_FEED_BASE}/posts?per_page=35&_embed`),
-    fetchWpPosts(`${SCHOLARSHIP_FEED_BASE}/posts?search=secondary&per_page=10&_embed`),
-    fetchWpPosts(`${SCHOLARSHIP_FEED_BASE}/posts?search=undergraduate&per_page=15&_embed`),
-    fetchWpPosts(`${SCHOLARSHIP_FEED_BASE}/posts?search=internship&per_page=12&_embed`),
-  ]);
-
-  const rawMap = new Map<number, any>();
-  for (const settled of [secondaryPosts, undergradPosts, internshipPosts, latestPosts]) {
-    if (settled.status === 'fulfilled') {
-      for (const post of settled.value) {
-        if (post && typeof post.id === 'number' && !rawMap.has(post.id)) {
-          rawMap.set(post.id, post);
-        }
-      }
-    }
-  }
-
-  if (rawMap.size === 0) {
-    throw new Error('Unable to retrieve posts from scholarshipregion.com');
-  }
-
-  const items: LiveScholarshipFeedItem[] = [];
-  for (const post of rawMap.values()) {
-    const title = stripHtmlToPlainText(post?.title?.rendered || '');
-    if (!title) continue;
-    const summary = stripHtmlToPlainText(post?.excerpt?.rendered || '').slice(0, 320);
-    const link = typeof post?.link === 'string' && post.link.startsWith('https://')
-      ? post.link
-      : 'https://www.scholarshipregion.com/';
-
-    const embeddedTerms = Array.isArray(post?._embedded?.['wp:term'])
-      ? post._embedded['wp:term'].flat()
-      : [];
-    const categories = embeddedTerms
-      .map((t: any) => stripHtmlToPlainText(t?.name || ''))
-      .filter((name: string) => Boolean(name))
-      .slice(0, 5);
-
-    const mediaObj = Array.isArray(post?._embedded?.['wp:featuredmedia'])
-      ? post._embedded['wp:featuredmedia'][0]
-      : undefined;
-    const imageUrl =
-      typeof mediaObj?.source_url === 'string' && mediaObj.source_url.startsWith('https://')
-        ? mediaObj.source_url
-        : undefined;
-
-    const { tierCategory, priorityOrder } = classifyScholarshipTier(title, summary, categories);
-
-    items.push({
-      id: `sr-${post.id}`,
-      title,
-      summary,
-      link,
-      publishedAt: String(post?.date || new Date().toISOString()),
-      categories,
-      tierCategory,
-      priorityOrder,
-      imageUrl,
-      sourceName: 'ScholarshipRegion.com',
-    });
-  }
-
-  // Strictly sort: Secondary (1), Undergraduate & Tertiary (2), Internships (3), then Masters (4), PhD (5), Research & Other (6)
-  items.sort((a, b) => {
-    if (a.priorityOrder !== b.priorityOrder) {
-      return a.priorityOrder - b.priorityOrder;
-    }
-    return b.publishedAt.localeCompare(a.publishedAt);
-  });
-
-  return items;
-}
+}) | null = null;
 
 async function startServer() {
   const app = express();
@@ -490,6 +316,47 @@ async function startServer() {
   app.post('/api/admin-auth/setup', handleAdminAuthSetup);
   app.post('/api/admin-auth/verify', handleAdminAuthVerify);
 
+  app.get('/api/scholarships/providers', (_req: Request, res: Response) => {
+    const healthById = new Map(
+      (cachedLiveScholarships?.providers || []).map((p) => [p.id, p])
+    );
+    res.json({
+      ok: true,
+      lastCheckedAt: cachedLiveScholarships?.checkedAt || null,
+      portalDirectory: OFFICIAL_SCHOLARSHIP_PORTAL_DIRECTORY,
+      configuredProviders: DEFAULT_SCHOLARSHIP_PROVIDERS.map((p) => ({
+        id: p.id,
+        name: p.name,
+        accessMethod: p.accessMethod,
+        coverage: p.coverage,
+        recordType: p.recordType,
+        requiresAuth: p.requiresAuth,
+        enabled: p.enabled,
+        configured: p.configured(),
+        status: !p.enabled
+          ? 'disabled'
+          : !p.configured()
+          ? 'awaiting_configuration'
+          : healthById.get(p.id)?.status || 'healthy',
+        health: healthById.get(p.id) || null,
+      })),
+    });
+  });
+
+  app.get('/api/admissions/systems', (_req: Request, res: Response) => {
+    res.json({
+      ok: true,
+      primaryCountry: 'NG',
+      systems: GLOBAL_ADMISSION_SYSTEMS,
+    });
+  });
+
+  app.post('/api/scholarships/curated/validate', requireCentralAdmin, (req: Request, res: Response) => {
+    const role = String((req as unknown as { adminUser?: { role?: string } }).adminUser?.role || 'editor');
+    const result = validateCuratedScholarshipSubmission(req.body || {}, role);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
   app.get('/api/scholarships/live', async (req: Request, res: Response) => {
     const forceRefresh = req.query.refresh === 'true';
     const now = Date.now();
@@ -497,45 +364,91 @@ async function startServer() {
       res.json({
         ok: true,
         cached: true,
-        source: 'scholarshipregion.com',
-        fetchedAt: cachedLiveScholarships.fetchedAt,
+        stale: false,
+        source: 'multi-provider',
+        fetchedAt: cachedLiveScholarships.checkedAt,
+        expiresAt: new Date(cachedLiveScholarships.expiresAt).toISOString(),
+        providers: cachedLiveScholarships.providers,
+        warnings: cachedLiveScholarships.warnings,
+        duplicatesRemoved: cachedLiveScholarships.duplicatesRemoved,
+        expiredRemoved: cachedLiveScholarships.expiredRemoved,
         items: cachedLiveScholarships.items,
       });
       return;
     }
 
     try {
-      const items = await loadLiveScholarshipsFromSource();
-      const fetchedAt = new Date().toISOString();
-      cachedLiveScholarships = {
-        fetchedAt,
-        expiresAt: Date.now() + SCHOLARSHIP_CACHE_TTL_MS,
-        items,
-      };
-      res.json({
-        ok: true,
-        cached: false,
-        source: 'scholarshipregion.com',
-        fetchedAt,
-        items,
-      });
-    } catch (err: unknown) {
+      const aggregated = await aggregateScholarshipProviders(DEFAULT_SCHOLARSHIP_PROVIDERS, new Date());
+      if (aggregated.items.length > 0) {
+        const expiresAtMs = Date.now() + SCHOLARSHIP_CACHE_TTL_MS;
+        cachedLiveScholarships = {
+          ...aggregated,
+          expiresAt: expiresAtMs,
+        };
+        res.json({
+          ok: true,
+          cached: false,
+          stale: false,
+          source: 'multi-provider',
+          fetchedAt: aggregated.checkedAt,
+          expiresAt: new Date(expiresAtMs).toISOString(),
+          providers: aggregated.providers,
+          warnings: aggregated.warnings,
+          duplicatesRemoved: aggregated.duplicatesRemoved,
+          expiredRemoved: aggregated.expiredRemoved,
+          items: aggregated.items,
+        });
+        return;
+      }
+
       if (cachedLiveScholarships) {
         res.json({
           ok: true,
           cached: true,
           stale: true,
-          source: 'scholarshipregion.com',
-          fetchedAt: cachedLiveScholarships.fetchedAt,
+          source: 'multi-provider',
+          fetchedAt: cachedLiveScholarships.checkedAt,
+          expiresAt: new Date(cachedLiveScholarships.expiresAt).toISOString(),
+          errorCode: 'UPSTREAM_EMPTY',
+          error: 'No live scholarship provider returned active listings during refresh.',
+          warnings: [
+            'Serving cached listings because no provider returned fresh opportunities.',
+            ...aggregated.warnings,
+          ],
+          providers: aggregated.providers,
+          duplicatesRemoved: cachedLiveScholarships.duplicatesRemoved,
+          expiredRemoved: cachedLiveScholarships.expiredRemoved,
           items: cachedLiveScholarships.items,
         });
         return;
       }
-      const message = err instanceof Error ? err.message : 'Unable to reach ScholarshipRegion feed';
+
       res.status(502).json({
         ok: false,
-        source: 'scholarshipregion.com',
+        cached: false,
+        stale: false,
+        source: 'multi-provider',
+        checkedAt: aggregated.checkedAt,
+        errorCode: 'UPSTREAM_EMPTY',
+        error: 'No configured live scholarship provider returned active listings.',
+        providers: aggregated.providers,
+        warnings: aggregated.warnings,
+        items: [],
+      });
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to reach configured live scholarship sources.';
+      const checkedAt = new Date().toISOString();
+      res.status(502).json({
+        ok: false,
+        cached: false,
+        stale: false,
+        source: 'multi-provider',
+        checkedAt,
+        errorCode: 'UPSTREAM_HTTP_ERROR',
         error: message,
+        providers: [],
+        warnings: [message],
         items: [],
       });
     }
@@ -569,8 +482,17 @@ async function startServer() {
       meta: {
         total_published: overview.stats.published_count,
         last_sync_at: overview.stats.last_sync_at,
+        last_sync_status: overview.stats.last_sync_status,
         next_sync_at: overview.stats.next_sync_at,
         sync_interval_minutes: overview.stats.sync_interval_minutes,
+        healthy_sources: overview.stats.healthy_sources,
+        degraded_sources: overview.stats.degraded_sources,
+        failed_sources: overview.stats.failed_sources,
+        disabled_sources: overview.stats.disabled_sources,
+        unconfigured_sources: overview.stats.unconfigured_sources,
+        storage_healthy: overview.stats.storage_healthy,
+        storage_mode: overview.stats.storage_mode,
+        storage_error: overview.stats.storage_error,
       },
     });
   });
@@ -1071,6 +993,63 @@ async function startServer() {
     res.status(graded.status).json(graded);
   });
 
+  app.post('/api/academy/verify-attestation', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebasePublicUser(req);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ ok: false, error: authResult.error });
+      return;
+    }
+
+    const rl = checkRateLimit(`academy-verify:${authResult.user.uid}`, 30, 60_000);
+    if (!rl.allowed) {
+      res.status(429).json({
+        ok: false,
+        error: `Too many attestation verification requests. Wait ${rl.retryAfterSeconds}s before trying again.`,
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      attestation?: unknown;
+      canonicalActivityId?: unknown;
+      consumeNonce?: unknown;
+    };
+
+    const expectedCanonicalActivityId =
+      typeof body.canonicalActivityId === 'string' && body.canonicalActivityId.trim()
+        ? body.canonicalActivityId.trim()
+        : undefined;
+
+    const result = verifySubmittedLearningAttestation({
+      record: body.attestation,
+      expectedUid: authResult.user.uid,
+      expectedCanonicalActivityId,
+      consumeNonce: body.consumeNonce === false ? false : true,
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({
+        ok: false,
+        verified: false,
+        code: result.code,
+        error: result.error,
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      verified: true,
+      authority: result.authority,
+      persistenceMode: result.persistenceMode,
+      attestationId: result.record.attestationId,
+      canonicalActivityId: result.record.canonicalActivityId,
+      scorePercent: result.record.scorePercent,
+      serverAuthoritativeRewardUnits: result.record.serverAuthoritativeRewardUnits,
+      expiresAt: result.record.expiresAt,
+    });
+  });
+
   // ------------------------------------------------------------------
   // PHASE C: REWARD REGISTRY READINESS, VALIDATION & VERIFICATION HOOKS
   // (Pre-deployment: never deploys, signs, or issues live on-chain claims)
@@ -1292,12 +1271,16 @@ async function startServer() {
     }
   });
 
-  const distDir = path.resolve(__dirname, 'dist');
+  const projectRoot = resolveProjectRoot(__dirname);
+  const distDir = path.resolve(projectRoot, 'dist');
   const distIndexPath = path.join(distDir, 'index.html');
   const hasDistBuild = fs.existsSync(distIndexPath);
+  const isCompiledBundle = path.basename(__filename) === 'server.mjs';
   const isProd =
     hasDistBuild &&
-    (process.env.NODE_ENV === 'production' || process.env.npm_lifecycle_event === 'start');
+    (isCompiledBundle ||
+      process.env.NODE_ENV === 'production' ||
+      process.env.npm_lifecycle_event === 'start');
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');

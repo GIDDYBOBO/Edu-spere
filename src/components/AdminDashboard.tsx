@@ -121,6 +121,7 @@ export const AdminDashboard: React.FC = () => {
     addNewsArticle,
     deleteNewsArticle,
     addScholarship,
+    updateScholarship,
     deleteScholarship,
     updateUserRole,
     createRoleInvite,
@@ -323,7 +324,7 @@ export const AdminDashboard: React.FC = () => {
     { id: 'news', label: `Education News (${news.length})`, allowed: isSuperAdmin || isEditor },
     { id: 'intelligence', label: 'Education Intelligence', allowed: isSuperAdmin || isEditor },
     { id: 'me_network', label: 'ME Network', allowed: isSuperAdmin || isVerificationAdmin || isEditor },
-    { id: 'scholarships', label: `Scholarships (${scholarships.length})`, allowed: isSuperAdmin || isEditor },
+    { id: 'scholarships', label: `Scholarships (${scholarships.length})`, allowed: isSuperAdmin || isVerificationAdmin || isEditor },
     { id: 'reports', label: `Data Reports (${pendingReportsCount} open)`, allowed: isSuperAdmin || isEditor },
     { id: 'users', label: 'User Roles & RBAC', allowed: isSuperAdmin },
     { id: 'audit', label: `Audit Trail (${auditLogs.length})`, allowed: isSuperAdmin || isVerificationAdmin },
@@ -423,9 +424,18 @@ export const AdminDashboard: React.FC = () => {
     title: '',
     providerName: '',
     providerType: 'Federal Government' as Scholarship['providerType'],
+    countryOfOrigin: 'Nigeria',
+    eligibleCountriesText: 'Nigeria',
+    studyDestinationText: 'Nigeria',
+    fundingType: 'partial' as NonNullable<Scholarship['fundingType']>,
+    isFullyFunded: false,
     coverage: 'Full Tuition & Monthly Stipend',
-    deadline: '2026-06-30',
+    deadline: '2027-06-30',
     applicationUrl: 'https://',
+    sourceUrl: 'https://',
+    sourceName: '',
+    lastVerifiedAt: '',
+    verificationNote: '',
     eligibilityText: 'Minimum 5 credits in SSCE WAEC/NECO at one sitting, Enrolled undergraduate',
   });
   const [schFormErrors, setSchFormErrors] = useState<Record<string, string>>({});
@@ -1035,22 +1045,42 @@ export const AdminDashboard: React.FC = () => {
     const errs: Record<string, string> = {};
     if (!schFormData.title.trim()) errs.title = 'Scholarship title is required';
     if (!schFormData.providerName.trim()) errs.providerName = 'Provider name is required';
-    if (!schFormData.applicationUrl.trim()) errs.applicationUrl = 'Application portal URL is required';
+    if (!/^https?:\/\//i.test(schFormData.applicationUrl.trim())) {
+      errs.applicationUrl = 'A valid https:// application portal URL is required';
+    }
+    if (!/^https?:\/\//i.test(schFormData.sourceUrl.trim())) {
+      errs.sourceUrl = 'A valid https:// official source URL is required for verification';
+    }
     if (Object.keys(errs).length > 0) {
       setSchFormErrors(errs);
       return;
     }
 
+    const canApprove = isSuperAdmin || isVerificationAdmin;
+    const hasVerifiedDate = Boolean(schFormData.lastVerifiedAt.trim());
+    const markVerified = canApprove && hasVerifiedDate;
+
     addScholarship({
       title: schFormData.title.trim(),
       providerName: schFormData.providerName.trim(),
       providerType: schFormData.providerType,
+      countryOfOrigin: schFormData.countryOfOrigin.trim() || undefined,
+      eligibleCountries: schFormData.eligibleCountriesText.split(',').map((s) => s.trim()).filter(Boolean),
+      studyDestination: schFormData.studyDestinationText.split(',').map((s) => s.trim()).filter(Boolean),
+      fundingType: schFormData.fundingType,
+      isFullyFunded: schFormData.isFullyFunded,
       coverage: schFormData.coverage.trim(),
       deadline: schFormData.deadline,
       applicationUrl: schFormData.applicationUrl.trim(),
+      sourceUrl: schFormData.sourceUrl.trim(),
+      sourceName: schFormData.sourceName.trim() || schFormData.providerName.trim(),
+      lastVerifiedAt: markVerified ? schFormData.lastVerifiedAt.trim() : undefined,
+      verificationNote: schFormData.verificationNote.trim() || undefined,
       educationLevels: ['Undergraduate (100L - 400L)', 'Postgraduate'],
       eligibilityCriteria: schFormData.eligibilityText.split(',').map((s) => s.trim()).filter(Boolean),
-      isVerified: true,
+      verificationStatus: markVerified ? 'verified' : 'pending_review',
+      recordType: 'opportunity',
+      isVerified: markVerified,
     });
 
     setIsSchModalOpen(false);
@@ -1058,9 +1088,18 @@ export const AdminDashboard: React.FC = () => {
       title: '',
       providerName: '',
       providerType: 'Federal Government',
+      countryOfOrigin: 'Nigeria',
+      eligibleCountriesText: 'Nigeria',
+      studyDestinationText: 'Nigeria',
+      fundingType: 'partial',
+      isFullyFunded: false,
       coverage: 'Full Tuition & Monthly Stipend',
-      deadline: '2026-06-30',
+      deadline: '2027-06-30',
       applicationUrl: 'https://',
+      sourceUrl: 'https://',
+      sourceName: '',
+      lastVerifiedAt: '',
+      verificationNote: '',
       eligibilityText: 'Minimum 5 credits in SSCE WAEC/NECO at one sitting, Enrolled undergraduate',
     });
     setSchFormErrors({});
@@ -2231,31 +2270,73 @@ export const AdminDashboard: React.FC = () => {
             </div>
 
             <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
-              {scholarships.map((sch) => (
-                <div key={sch.id} className="p-3.5 text-xs flex items-start justify-between gap-4">
-                  <div className="space-y-1 flex-1">
-                    <div className="flex flex-wrap justify-between items-center gap-2">
-                      <strong className="text-slate-900 text-sm">{sch.title}</strong>
-                      <span className="font-mono text-amber-700">Deadline: {sch.deadline}</span>
+              {scholarships.map((sch) => {
+                const canApprove = isSuperAdmin || isVerificationAdmin;
+                const today = new Date().toISOString().split('T')[0];
+                const isVerified = Boolean(sch.isVerified && sch.lastVerifiedAt);
+                return (
+                  <div key={sch.id} className="p-3.5 text-xs flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div className="space-y-1 flex-1 min-w-0">
+                      <div className="flex flex-wrap justify-between items-center gap-2">
+                        <strong className="text-slate-900 text-sm">{sch.title}</strong>
+                        <span className="font-mono text-amber-700">Deadline: {sch.deadline}</span>
+                      </div>
+                      <div className="text-slate-600">
+                        {sch.providerName} · {sch.coverage}
+                        {sch.eligibleCountries?.length ? ` · Eligible: ${sch.eligibleCountries.join(', ')}` : ''}
+                      </div>
+                      <div className="text-slate-500 text-[11px] flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                        <span className={isVerified ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-semibold'}>
+                          {isVerified ? `Verified (${sch.lastVerifiedAt})` : sch.verificationStatus === 'pending_review' ? 'Pending Verification' : 'Unverified / Historical'}
+                        </span>
+                        <span>Source: {sch.sourceUrl || 'Missing official source URL'}</span>
+                      </div>
                     </div>
-                    <div className="text-slate-600">{sch.providerName} · {sch.coverage}</div>
-                    <div className="text-slate-400 text-[11px]">Portal: {sch.applicationUrl}</div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {canApprove && !isVerified && sch.sourceUrl && (
+                        <button
+                          onClick={() =>
+                            updateScholarship(sch.id, {
+                              isVerified: true,
+                              verificationStatus: 'verified',
+                              lastVerifiedAt: today,
+                            })
+                          }
+                          className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-800 text-white rounded text-[11px] font-semibold"
+                        >
+                          Approve &amp; Verify
+                        </button>
+                      )}
+                      {canApprove && isVerified && (
+                        <button
+                          onClick={() =>
+                            updateScholarship(sch.id, {
+                              isVerified: false,
+                              verificationStatus: 'pending_review',
+                            })
+                          }
+                          className="px-2.5 py-1 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 rounded text-[11px] font-semibold"
+                        >
+                          Mark Pending
+                        </button>
+                      )}
+                      {isSuperAdmin && (
+                        <button
+                          onClick={() => {
+                            if (window.confirm(`Remove scholarship "${sch.title}"?`)) {
+                              deleteScholarship(sch.id);
+                            }
+                          }}
+                          className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-slate-100 rounded shrink-0"
+                          title="Remove scholarship"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  {isSuperAdmin && (
-                    <button
-                      onClick={() => {
-                        if (window.confirm(`Remove scholarship "${sch.title}"?`)) {
-                          deleteScholarship(sch.id);
-                        }
-                      }}
-                      className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-slate-100 rounded shrink-0"
-                      title="Remove scholarship"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -4062,6 +4143,50 @@ export const AdminDashboard: React.FC = () => {
               </div>
 
               <div>
+                <label className="block text-slate-700 font-semibold mb-1">Official Information Source URL *</label>
+                <input
+                  type="url"
+                  value={schFormData.sourceUrl}
+                  onChange={(e) => setSchFormData({ ...schFormData, sourceUrl: e.target.value })}
+                  placeholder="https://official-provider.org/announcement"
+                  className="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
+                />
+                {schFormErrors.sourceUrl && <p className="text-red-600 text-[11px] mt-0.5">{schFormErrors.sourceUrl}</p>}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Eligible Countries</label>
+                  <input
+                    type="text"
+                    value={schFormData.eligibleCountriesText}
+                    onChange={(e) => setSchFormData({ ...schFormData, eligibleCountriesText: e.target.value })}
+                    placeholder="Nigeria, Ghana"
+                    className="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Study Destination</label>
+                  <input
+                    type="text"
+                    value={schFormData.studyDestinationText}
+                    onChange={(e) => setSchFormData({ ...schFormData, studyDestinationText: e.target.value })}
+                    placeholder="United Kingdom"
+                    className="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Verification Date</label>
+                  <input
+                    type="date"
+                    value={schFormData.lastVerifiedAt}
+                    onChange={(e) => setSchFormData({ ...schFormData, lastVerifiedAt: e.target.value })}
+                    className="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div>
                 <label className="block text-slate-700 font-semibold mb-1">Eligibility Criteria (Comma-separated) *</label>
                 <textarea
                   value={schFormData.eligibilityText}
@@ -4071,6 +4196,10 @@ export const AdminDashboard: React.FC = () => {
                   className="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900"
                 />
               </div>
+
+              <p className="text-[11px] text-slate-500">
+                Records submitted without a recorded verification date (or by Editors without Verification Admin approval) are saved as <strong>Pending Verification</strong> and cannot display a verified badge.
+              </p>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
                 <button
@@ -4084,7 +4213,7 @@ export const AdminDashboard: React.FC = () => {
                   type="submit"
                   className="px-4 py-1.5 bg-teal-700 hover:bg-teal-800 text-white rounded-md font-semibold shadow-sm"
                 >
-                  Publish Scholarship
+                  Save Opportunity
                 </button>
               </div>
             </form>

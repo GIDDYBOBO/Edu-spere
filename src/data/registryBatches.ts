@@ -1,4 +1,5 @@
 import { Institution } from '../types';
+import { isPlaceholderPhoneNumber } from '../utils/contactVerification';
 
 interface CompactSeed {
   id: string;
@@ -31,7 +32,8 @@ function buildBaselineInstitutions(seeds: CompactSeed[]): Institution[] {
       .replace(/^-+|-+$/g, '')
       .slice(0, 140);
 
-    return {
+      const hasPlaceholderPhone = isPlaceholderPhoneNumber(s.phone);
+      return {
       id: s.id,
       slug,
       name: s.name,
@@ -47,7 +49,7 @@ function buildBaselineInstitutions(seeds: CompactSeed[]): Institution[] {
       motto: s.motto,
       websiteUrl: s.website,
       email: s.email,
-      phone: s.phone,
+      phone: hasPlaceholderPhone ? '' : s.phone,
       verificationStatus: 'verified',
       publicationStatus: 'published',
       isArchived: false,
@@ -70,6 +72,14 @@ function buildBaselineInstitutions(seeds: CompactSeed[]): Institution[] {
         url: s.website,
         verificationDate: today,
         publisher: s.accreditationBody,
+      },
+      contactVerification: {
+        phone: hasPlaceholderPhone ? 'placeholder' : s.phone ? 'unverified' : 'unverified',
+        email: s.email ? 'unverified' : 'unverified',
+        website: s.website ? 'verified' : 'unverified',
+        note: hasPlaceholderPhone
+          ? 'Seeded telephone placeholder withheld; verify official contact directly on the institutional website.'
+          : 'Directory contact details have not yet been independently verified.',
       },
       lastUpdated: today,
     };

@@ -46,6 +46,10 @@ let initError: string | null = null;
 if (isFirebaseConfigured) {
   try {
     appInstance = initializeApp(firebaseConfig);
+    const databaseId =
+      firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)'
+        ? firebaseConfig.firestoreDatabaseId
+        : undefined;
     try {
       dbInstance = initializeFirestore(
         appInstance,
@@ -53,19 +57,16 @@ if (isFirebaseConfigured) {
           ...(typeof window !== 'undefined'
             ? {
                 experimentalForceLongPolling: true,
-                experimentalLongPollingOptions: { timeoutSeconds: 10 },
+                experimentalLongPollingOptions: { timeoutSeconds: 15 },
               }
             : {}),
           ignoreUndefinedProperties: true,
         },
-        firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)'
-          ? firebaseConfig.firestoreDatabaseId
-          : undefined
+        databaseId
       );
-    } catch {
-      dbInstance = firebaseConfig.firestoreDatabaseId
-        ? getFirestore(appInstance, firebaseConfig.firestoreDatabaseId)
-        : getFirestore(appInstance);
+    } catch (firestoreInitErr) {
+      console.warn('Falling back to existing Firestore instance:', firestoreInitErr);
+      dbInstance = databaseId ? getFirestore(appInstance, databaseId) : getFirestore(appInstance);
     }
     authInstance = getAuth(appInstance);
   } catch (err) {
@@ -153,12 +154,12 @@ export function extractReadableFirestoreError(error: unknown): string {
 }
 
 async function testConnection() {
-  if (!dbInstance) return;
+  if (typeof window === 'undefined' || !dbInstance) return;
   try {
     await getDocFromServer(doc(dbInstance, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      await new Promise((resolve) => setTimeout(resolve, 2500));
+      await new Promise((resolve) => setTimeout(resolve, 3500));
       try {
         await getDocFromServer(doc(dbInstance, 'test', 'connection'));
       } catch (retryError) {

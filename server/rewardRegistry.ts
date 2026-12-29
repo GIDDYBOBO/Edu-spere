@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { ethers } from 'ethers';
 import type { Firestore } from 'firebase-admin/firestore';
 import { LEARNING_COURSES, PRACTICE_QUIZZES } from '../src/data/learningData';
+import { resolveProjectRoot } from './appPaths.ts';
 import {
   ME_CHAIN_ID,
   ME_EVM_CHAIN_ID,
@@ -92,8 +93,7 @@ interface CompiledArtifactJson {
 function loadCompiledArtifact(): CompiledArtifactJson | null {
   try {
     const artifactPath = path.resolve(
-      __dirname,
-      '..',
+      resolveProjectRoot(__dirname),
       'contracts',
       'artifacts',
       'EduSphereRewardRegistry.json'

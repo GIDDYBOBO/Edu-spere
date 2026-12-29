@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import type { Request, Response, NextFunction } from 'express';
 import { initializeApp, getApps, getApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
+import { resolveProjectRoot } from './appPaths.ts';
 import { verifyAdminSessionToken } from './adminSecurity.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -20,7 +21,7 @@ interface FirebaseConfigFile {
 
 function loadFirebaseConfigFile(): FirebaseConfigFile {
   try {
-    const configPath = path.resolve(__dirname, '..', 'firebase-applet-config.json');
+    const configPath = path.resolve(resolveProjectRoot(__dirname), 'firebase-applet-config.json');
     if (fs.existsSync(configPath)) {
       return JSON.parse(fs.readFileSync(configPath, 'utf-8')) as FirebaseConfigFile;
     }

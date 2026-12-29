@@ -32,6 +32,10 @@ export interface PublicIntelligenceSourceSummary {
   health_status: IntelligenceSource['health_status'];
   status_note: string;
   articles_imported_count: number;
+  last_checked_at?: string | null;
+  last_success_at?: string | null;
+  last_error?: string | null;
+  consecutive_failures?: number;
 }
 
 export interface PublicIntelligenceResponse {
@@ -41,8 +45,17 @@ export interface PublicIntelligenceResponse {
   meta: {
     total_published: number;
     last_sync_at: string | null;
+    last_sync_status?: 'completed' | 'partial' | 'failed' | null;
     next_sync_at: string | null;
     sync_interval_minutes: number;
+    healthy_sources?: number;
+    degraded_sources?: number;
+    failed_sources?: number;
+    disabled_sources?: number;
+    unconfigured_sources?: number;
+    storage_healthy?: boolean;
+    storage_mode?: 'local_json' | 'temp_fallback' | 'memory_only';
+    storage_error?: string | null;
   };
 }
 

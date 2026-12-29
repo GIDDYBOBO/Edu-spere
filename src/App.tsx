@@ -24,6 +24,7 @@ import { RegistrarPortalView } from './components/RegistrarPortalView';
 import { LearningAcademyView } from './components/LearningAcademyView';
 import { EduWalletView } from './components/EduWalletView';
 import { StudentDashboardView } from './components/StudentDashboardView';
+import { PlayRechargeView } from './components/PlayRechargeView';
 import { AuthModal } from './components/AuthModal';
 import { FirebaseErrorBoundary } from './components/FirebaseErrorBoundary';
 import { CheckCircle2, AlertCircle, Info, X, Bookmark } from 'lucide-react';
@@ -77,6 +78,8 @@ const MainContent: React.FC = () => {
         return <LearningAcademyView />;
       case 'rewards':
         return <EduWalletView />;
+      case 'play':
+        return <PlayRechargeView />;
       case 'profile':
         return <ProfileView />;
       case 'registrar_portal':

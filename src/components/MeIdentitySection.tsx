@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ShieldCheck,
   Wallet,
@@ -40,7 +40,10 @@ import {
   fetchMeWalletSession,
   fetchMeWalletTransactions,
   lookupMeIdReadOnly,
+  requestEip6963ProviderDiscovery,
+  subscribeToWalletProviderEvents,
   verifyMeTransaction,
+  type CosmosProviderKind,
   type DetectedWalletProviders,
 } from '../services/mePassWalletService';
 
@@ -155,17 +158,22 @@ function TxStatusIndicator({ status }: { status: MeNetworkTransaction['status'] 
 export const MeIdentitySection: React.FC<MeIdentitySectionProps> = ({ compact = false }) => {
   const { isAuthenticated, currentUser, eduWallet, showToast } = useApp();
 
+  const walletSelectorRef = useRef<HTMLDivElement | null>(null);
+
   const [providers, setProviders] = useState<DetectedWalletProviders>(() =>
     detectMeWalletProviders()
   );
+  const [selectedEvmProviderId, setSelectedEvmProviderId] = useState<string>('');
   const [networkStatus, setNetworkStatus] = useState<MeNetworkStatus | null>(null);
   const [session, setSession] = useState<MeWalletSessionState | null>(null);
   const [loadingSession, setLoadingSession] = useState(false);
+  const [sessionError, setSessionError] = useState<string | null>(null);
 
   const [workflowState, setWorkflowState] = useState<MeVerificationWorkflowState>('wallet_not_connected');
   const [pendingStepLabel, setPendingStepLabel] = useState<string | null>(null);
   const [workflowError, setWorkflowError] = useState<string | null>(null);
-  const [connectDrawerOpen, setConnectDrawerOpen] = useState(false);
+  const [selectorExpanded, setSelectorExpanded] = useState(true);
+  const [selectorHighlighted, setSelectorHighlighted] = useState(false);
 
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -188,6 +196,30 @@ export const MeIdentitySection: React.FC<MeIdentitySectionProps> = ({ compact = 
   const [txVerifyLoading, setTxVerifyLoading] = useState(false);
   const [txVerifyResult, setTxVerifyResult] = useState<MeTransactionVerificationResponse | null>(null);
   const [txVerifyError, setTxVerifyError] = useState<string | null>(null);
+
+  const refreshDetectedProviders = useCallback(() => {
+    requestEip6963ProviderDiscovery();
+    const detected = detectMeWalletProviders();
+    setProviders(detected);
+    setSelectedEvmProviderId((prev) => {
+      if (prev && detected.evmProviders.some((p) => p.id === prev)) {
+        return prev;
+      }
+      return (
+        detected.evmProviders.find((p) => p.isMetaMask)?.id ||
+        detected.evmProviders[0]?.id ||
+        ''
+      );
+    });
+    return detected;
+  }, []);
+
+  useEffect(() => {
+    refreshDetectedProviders();
+    return subscribeToWalletProviderEvents(() => {
+      refreshDetectedProviders();
+    });
+  }, [refreshDetectedProviders]);
 
   const loadWalletTransactions = useCallback(async () => {
     if (!isAuthenticated) {
@@ -221,8 +253,9 @@ export const MeIdentitySection: React.FC<MeIdentitySectionProps> = ({ compact = 
 
   const loadInitialState = useCallback(
     async (forceRefresh = false) => {
-      setProviders(detectMeWalletProviders());
+      refreshDetectedProviders();
       setLoadingSession(true);
+      setSessionError(null);
       try {
         const [netRes, sessRes] = await Promise.allSettled([
           fetchMeNetworkStatus(forceRefresh),
@@ -238,6 +271,7 @@ export const MeIdentitySection: React.FC<MeIdentitySectionProps> = ({ compact = 
         if (sessRes.status === 'fulfilled') {
           const s = sessRes.value;
           setSession(s);
+          setSessionError(null);
           if (s.connected) {
             setWorkflowState(
               s.meIdStatus === 'me_id_found_active' ? 'verification_successful' : 'wallet_connected'
@@ -248,14 +282,26 @@ export const MeIdentitySection: React.FC<MeIdentitySectionProps> = ({ compact = 
             setTransactions([]);
             setExplorerAddressUrl(null);
           }
+        } else {
+          const errMsg =
+            sessRes.reason instanceof Error
+              ? sessRes.reason.message
+              : 'Unable to check authenticated Meta Earth wallet session.';
+          setSessionError(errMsg);
+          setSession({ connected: false });
+          setWorkflowState('wallet_not_connected');
+          setTransactions([]);
+          setExplorerAddressUrl(null);
         }
       } catch (err) {
-        console.warn('Unable to refresh ME identity status:', err);
+        const errMsg =
+          err instanceof Error ? err.message : 'Unable to refresh ME identity status.';
+        setSessionError(errMsg);
       } finally {
         setLoadingSession(false);
       }
     },
-    [isAuthenticated, loadWalletTransactions]
+    [isAuthenticated, loadWalletTransactions, refreshDetectedProviders]
   );
 
   useEffect(() => {
@@ -273,28 +319,63 @@ export const MeIdentitySection: React.FC<MeIdentitySectionProps> = ({ compact = 
     }
   };
 
-  const handleConnect = async (method: 'cosmos' | 'evm' | 'mepass_bridge') => {
+  const handleOpenWalletSelector = () => {
+    const nextProviders = refreshDetectedProviders();
+    setSelectorExpanded(true);
+    setSelectorHighlighted(true);
+    window.setTimeout(() => setSelectorHighlighted(false), 1800);
+    window.requestAnimationFrame(() => {
+      walletSelectorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+
+    if (!isAuthenticated) {
+      showToast('Sign in with Google first, then choose a wallet option below.', 'info');
+      return;
+    }
+
+    if (
+      !nextProviders.cosmosAvailable &&
+      !nextProviders.evmAvailable &&
+      !nextProviders.mePassWebViewBridgeAvailable
+    ) {
+      showToast(
+        nextProviders.isEmbeddedIframe
+          ? 'No wallet extension is accessible inside this preview iframe. Open EduSphere in a normal browser tab where MetaMask, Keplr, or Leap is installed.'
+          : 'No wallet extension detected yet. Install or unlock MetaMask, Keplr, or Leap and click Re-check Wallets.',
+        'warning'
+      );
+    }
+  };
+
+  const handleConnect = async (
+    method: 'cosmos' | 'evm' | 'mepass_bridge',
+    cosmosProvider?: CosmosProviderKind
+  ) => {
     if (!isAuthenticated) {
       showToast('Please sign in with Google first to link your EduSphere account.', 'warning');
       return;
     }
 
     setWorkflowError(null);
+    setSessionError(null);
     setWorkflowState('verification_pending');
     setPendingStepLabel('Preparing wallet connection...');
 
     try {
       let nextSession: MeWalletSessionState;
       if (method === 'cosmos') {
-        nextSession = await connectCosmosExtensionWallet(setPendingStepLabel);
+        nextSession = await connectCosmosExtensionWallet(setPendingStepLabel, cosmosProvider);
       } else if (method === 'evm') {
-        nextSession = await connectEvmExtensionWallet(setPendingStepLabel);
+        nextSession = await connectEvmExtensionWallet(
+          setPendingStepLabel,
+          selectedEvmProviderId || undefined
+        );
       } else {
         nextSession = await connectViaMePassWebViewBridge(setPendingStepLabel);
       }
 
       setSession(nextSession);
-      setConnectDrawerOpen(false);
+      setSelectorExpanded(false);
       setWorkflowState(
         nextSession.meIdStatus === 'me_id_found_active'
           ? 'verification_successful'
@@ -327,10 +408,12 @@ export const MeIdentitySection: React.FC<MeIdentitySectionProps> = ({ compact = 
 
   const handleDisconnect = async () => {
     setWorkflowError(null);
+    setSessionError(null);
     setPendingStepLabel('Disconnecting wallet...');
     try {
       await disconnectMeWalletSession();
       setSession({ connected: false, mePassOAuth: session?.mePassOAuth, network: session?.network });
+      setSelectorExpanded(true);
       setTransactions([]);
       setExplorerAddressUrl(null);
       setTxError(null);
@@ -460,7 +543,7 @@ export const MeIdentitySection: React.FC<MeIdentitySectionProps> = ({ compact = 
           ) : (
             <button
               type="button"
-              onClick={() => setConnectDrawerOpen((prev) => !prev)}
+              onClick={handleOpenWalletSelector}
               disabled={workflowState === 'verification_pending'}
               className="px-4 py-1.5 bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0"
             >
@@ -548,6 +631,26 @@ export const MeIdentitySection: React.FC<MeIdentitySectionProps> = ({ compact = 
               <div className="font-bold">Verification Failed</div>
               <div className="text-[11px] text-red-800 leading-relaxed">{workflowError}</div>
             </div>
+          </div>
+        )}
+
+        {sessionError && (
+          <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl flex items-start justify-between gap-3 text-red-900">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <div className="font-bold">Authenticated Session Error</div>
+                <div className="text-[11px] text-red-800 leading-relaxed">{sessionError}</div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadInitialState(true)}
+              disabled={loadingSession}
+              className="px-2.5 py-1 bg-red-700 hover:bg-red-800 text-white rounded text-[11px] font-semibold shrink-0 disabled:opacity-60"
+            >
+              Retry
+            </button>
           </div>
         )}
 
@@ -718,8 +821,32 @@ export const MeIdentitySection: React.FC<MeIdentitySectionProps> = ({ compact = 
         </div>
 
         {/* Connect Wallet Selector Panel */}
-        {(connectDrawerOpen || !session?.connected) && !session?.connected && (
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-4">
+        {!session?.connected && !selectorExpanded && (
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-[11px] text-slate-600">
+              Wallet selector collapsed. Click <strong className="text-slate-900">Connect Wallet</strong> to choose Keplr, Leap, MetaMask, or view ME Pass status.
+            </span>
+            <button
+              type="button"
+              onClick={handleOpenWalletSelector}
+              className="px-3 py-1.5 bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 shrink-0"
+            >
+              <Wallet className="w-3.5 h-3.5" />
+              <span>Show Wallet Options</span>
+            </button>
+          </div>
+        )}
+
+        {!session?.connected && selectorExpanded && (
+          <div
+            ref={walletSelectorRef}
+            tabIndex={-1}
+            className={`bg-slate-50 border rounded-xl p-4 space-y-4 transition-all outline-none ${
+              selectorHighlighted
+                ? 'border-teal-500 ring-2 ring-teal-500/30'
+                : 'border-slate-200'
+            }`}
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
@@ -729,81 +856,178 @@ export const MeIdentitySection: React.FC<MeIdentitySectionProps> = ({ compact = 
                   EduSphere never generates wallets or requests private keys/seed phrases. Ownership is verified via a one-time cryptographic signature challenge.
                 </p>
               </div>
-              {connectDrawerOpen && (
+              <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => setConnectDrawerOpen(false)}
+                  onClick={() => refreshDetectedProviders()}
+                  className="text-[11px] text-teal-700 hover:text-teal-900 font-semibold inline-flex items-center gap-1"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Re-check Wallets</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectorExpanded(false)}
                   className="text-[11px] text-slate-500 hover:text-slate-800 font-semibold"
                 >
                   Hide Options
                 </button>
-              )}
+              </div>
             </div>
+
+            {providers.isEmbeddedIframe && (
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-[11px] text-amber-950">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <div>
+                    <strong className="font-semibold">Embedded Preview Frame Detected:</strong>{' '}
+                    Cross-origin preview iframes (such as Google AI Studio Preview) commonly block browser wallet extensions (MetaMask, Keplr, Leap) from injecting into this page. Open EduSphere directly in a normal browser tab where your extension is installed and unlocked.
+                  </div>
+                </div>
+                {typeof window !== 'undefined' && (
+                  <a
+                    href={window.location.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3 py-1.5 bg-amber-900 hover:bg-amber-800 text-white font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 self-start sm:self-center"
+                  >
+                    <span>Open in Browser Tab</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {/* Option A: Cosmos Browser Wallet */}
               <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col justify-between gap-3">
                 <div className="space-y-1">
-                  <div className="font-bold text-slate-900 flex items-center justify-between">
+                  <div className="font-bold text-slate-900 flex items-center justify-between gap-2">
                     <span>Cosmos Wallet (me1...)</span>
-                    <span className="text-[10px] font-mono text-teal-700">
-                      {providers.cosmosAvailable ? 'Detected' : 'Not Installed'}
+                    <span
+                      className={`text-[10px] font-mono ${
+                        providers.cosmosAvailable ? 'text-teal-700' : 'text-slate-500'
+                      }`}
+                    >
+                      {providers.cosmosAvailable
+                        ? providers.keplrAvailable && providers.leapAvailable
+                          ? 'Detected (Keplr & Leap)'
+                          : providers.keplrAvailable
+                            ? 'Detected (Keplr)'
+                            : 'Detected (Leap)'
+                        : 'Not Detected'}
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-600 leading-relaxed">
                     Connect Keplr or Leap wallet configured for Meta Earth Testnet (mechain_400-1) using Cosmos ADR-36 signing.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  disabled={!providers.cosmosAvailable || workflowState === 'verification_pending'}
-                  onClick={() => void handleConnect('cosmos')}
-                  className="w-full py-2 px-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-500 text-white font-semibold rounded-lg transition-colors"
-                >
-                  {providers.cosmosAvailable
-                    ? `Connect ${providers.cosmosLabel?.split(' ')[0] || 'Keplr'}`
-                    : 'Install Keplr / Leap'}
-                </button>
+                {providers.keplrAvailable && providers.leapAvailable ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={workflowState === 'verification_pending'}
+                      onClick={() => void handleConnect('cosmos', 'keplr')}
+                      className="py-2 px-2.5 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-500 text-white font-semibold rounded-lg transition-colors"
+                    >
+                      Connect Keplr
+                    </button>
+                    <button
+                      type="button"
+                      disabled={workflowState === 'verification_pending'}
+                      onClick={() => void handleConnect('cosmos', 'leap')}
+                      className="py-2 px-2.5 bg-slate-800 hover:bg-slate-700 disabled:bg-slate-200 disabled:text-slate-500 text-white font-semibold rounded-lg transition-colors"
+                    >
+                      Connect Leap
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!providers.cosmosAvailable || workflowState === 'verification_pending'}
+                    onClick={() =>
+                      void handleConnect(
+                        'cosmos',
+                        providers.keplrAvailable ? 'keplr' : providers.leapAvailable ? 'leap' : undefined
+                      )
+                    }
+                    className="w-full py-2 px-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-500 text-white font-semibold rounded-lg transition-colors"
+                  >
+                    {providers.keplrAvailable
+                      ? 'Connect Keplr'
+                      : providers.leapAvailable
+                        ? 'Connect Leap'
+                        : 'Install Keplr / Leap'}
+                  </button>
+                )}
               </div>
 
-              {/* Option B: EVM Browser Wallet */}
+              {/* Option B: EVM Browser Wallet (EIP-6963 + legacy window.ethereum) */}
               <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="font-bold text-slate-900 flex items-center justify-between">
+                <div className="space-y-1.5">
+                  <div className="font-bold text-slate-900 flex items-center justify-between gap-2">
                     <span>EVM Wallet (0x...)</span>
-                    <span className="text-[10px] font-mono text-teal-700">
-                      {providers.evmAvailable ? 'Detected' : 'Not Installed'}
+                    <span
+                      className={`text-[10px] font-mono ${
+                        providers.evmAvailable ? 'text-teal-700' : 'text-slate-500'
+                      }`}
+                    >
+                      {providers.evmAvailable
+                        ? providers.evmProviders.length > 1
+                          ? `${providers.evmProviders.length} Detected`
+                          : 'Detected'
+                        : 'Not Detected'}
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-600 leading-relaxed">
-                    Connect MetaMask or compatible EIP-1193 wallet via personal_sign. Checks ME ID sub-account &amp; derived me1 address.
+                    Connect MetaMask or any EIP-6963 / EIP-1193 wallet via personal_sign. Checks ME ID sub-account &amp; derived me1 address.
                   </p>
+                  {providers.evmProviders.length > 1 && (
+                    <select
+                      aria-label="Select detected EVM wallet"
+                      value={selectedEvmProviderId}
+                      onChange={(e) => setSelectedEvmProviderId(e.target.value)}
+                      className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-[11px] font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    >
+                      {providers.evmProviders.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
                 <button
                   type="button"
                   disabled={!providers.evmAvailable || workflowState === 'verification_pending'}
                   onClick={() => void handleConnect('evm')}
-                  className="w-full py-2 px-3 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-500 text-white font-semibold rounded-lg transition-colors"
+                  className="w-full py-2 px-3 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-500 text-white font-semibold rounded-lg transition-colors truncate"
                 >
-                  {providers.evmAvailable ? 'Connect EVM Wallet' : 'Install MetaMask'}
+                  {providers.evmAvailable
+                    ? `Connect ${
+                        providers.evmProviders.find((p) => p.id === selectedEvmProviderId)?.name ||
+                        providers.evmProviders[0]?.name ||
+                        'EVM Wallet'
+                      }`
+                    : 'Install MetaMask'}
                 </button>
               </div>
 
               {/* Option C: ME Pass Native App / Open Platform OAuth Status */}
               <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col justify-between gap-3">
                 <div className="space-y-1">
-                  <div className="font-bold text-slate-900 flex items-center justify-between">
+                  <div className="font-bold text-slate-900 flex items-center justify-between gap-2">
                     <span>ME Pass App / QR</span>
                     <span className="text-[10px] font-mono text-amber-700">
                       {providers.mePassWebViewBridgeAvailable
                         ? 'In-App Bridge Ready'
-                        : 'Partner Approval Req.'}
+                        : 'BLOCKED · Partner Approval Req.'}
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-600 leading-relaxed">
                     {providers.mePassWebViewBridgeAvailable
                       ? 'ME Pass native WebView container detected. Authenticate via ME Pass JSBridge.'
-                      : 'Web QR/OAuth authorization requires approved partner appCode & secretKey from ME Pass Open Platform.'}
+                      : 'Web QR/OAuth authorization is BLOCKED until approved partner credentials (appCode & secretKey) from ME Pass Open Platform are configured.'}
                   </p>
                 </div>
                 {providers.mePassWebViewBridgeAvailable ? (

@@ -396,6 +396,54 @@ export const AdminIntelligenceTab: React.FC<AdminIntelligenceTabProps> = ({ show
           <span className="text-[11px] text-slate-400">
             API secrets reside strictly in server environment variables.
           </span>
+          {stats.storage_mode && (
+            <div
+              className={`w-full pt-2 mt-1 border-t border-slate-800 text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                stats.storage_healthy === false ? 'text-amber-300' : 'text-slate-400'
+              }`}
+            >
+              <span>
+                Persistence:{' '}
+                <strong className={stats.storage_healthy === false ? 'text-amber-200' : 'text-slate-200'}>
+                  {stats.storage_mode === 'local_json'
+                    ? 'Local JSON File'
+                    : stats.storage_mode === 'temp_fallback'
+                    ? 'Temporary Fallback (/tmp)'
+                    : 'In-Memory Only (Ephemeral)'}
+                </strong>
+                {typeof stats.failed_sources === 'number' && stats.failed_sources > 0 && (
+                  <span className="ml-3 text-red-300 font-semibold">
+                    {stats.failed_sources} failed source{stats.failed_sources === 1 ? '' : 's'}
+                  </span>
+                )}
+                {typeof stats.degraded_sources === 'number' && stats.degraded_sources > 0 && (
+                  <span className="ml-3 text-amber-300 font-semibold">
+                    {stats.degraded_sources} degraded
+                  </span>
+                )}
+              </span>
+              {stats.storage_error ? (
+                <span className="text-amber-200">{stats.storage_error}</span>
+              ) : (
+                stats.last_sync_status && (
+                  <span>
+                    Last Sync Status:{' '}
+                    <strong
+                      className={
+                        stats.last_sync_status === 'completed'
+                          ? 'text-emerald-300'
+                          : stats.last_sync_status === 'partial'
+                          ? 'text-amber-300'
+                          : 'text-red-300'
+                      }
+                    >
+                      {stats.last_sync_status.toUpperCase()}
+                    </strong>
+                  </span>
+                )
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -802,15 +850,17 @@ export const AdminIntelligenceTab: React.FC<AdminIntelligenceTabProps> = ({ show
                         className={`px-2 py-0.5 rounded font-semibold text-[11px] ${
                           src.health_status === 'healthy'
                             ? 'bg-emerald-50 text-emerald-800'
+                            : src.health_status === 'failed'
+                            ? 'bg-red-100 text-red-900'
                             : src.health_status === 'degraded'
-                            ? 'bg-red-50 text-red-800'
-                            : src.health_status === 'unconfigured'
                             ? 'bg-amber-50 text-amber-800'
+                            : src.health_status === 'unconfigured'
+                            ? 'bg-slate-100 text-amber-800'
                             : 'bg-slate-100 text-slate-700'
                         }`}
                       >
                         {src.integration_type === 'pending_official'
-                          ? 'NO PUBLIC FEED / PENDING OFFICIAL'
+                          ? 'AWAITING OFFICIAL CONFIG'
                           : src.health_status.toUpperCase()}
                       </span>
                       <span className="font-mono text-slate-500">
@@ -831,6 +881,12 @@ export const AdminIntelligenceTab: React.FC<AdminIntelligenceTabProps> = ({ show
                         <span>{src.website_url}</span>
                         <ExternalLink className="w-3 h-3" />
                       </a>
+                      {src.last_checked_at && (
+                        <span>Checked: {new Date(src.last_checked_at).toLocaleString()}</span>
+                      )}
+                      {src.last_success_at && (
+                        <span>Last Success: {new Date(src.last_success_at).toLocaleString()}</span>
+                      )}
                       {src.feed_url && <span className="font-mono">Feed: {src.feed_url}</span>}
                     </div>
                   </div>
@@ -879,8 +935,12 @@ export const AdminIntelligenceTab: React.FC<AdminIntelligenceTabProps> = ({ show
                         className={`px-2 py-0.5 rounded font-semibold text-[11px] ${
                           src.health_status === 'healthy'
                             ? 'bg-emerald-50 text-emerald-800'
+                            : src.health_status === 'failed'
+                            ? 'bg-red-100 text-red-900'
                             : src.health_status === 'degraded'
-                            ? 'bg-red-50 text-red-800'
+                            ? 'bg-amber-50 text-amber-800'
+                            : src.health_status === 'disabled'
+                            ? 'bg-slate-100 text-slate-700'
                             : 'bg-amber-50 text-amber-800'
                         }`}
                       >
@@ -898,6 +958,12 @@ export const AdminIntelligenceTab: React.FC<AdminIntelligenceTabProps> = ({ show
                       <span className="inline-flex items-center gap-1">
                         <Globe className="w-3 h-3" /> {src.country}
                       </span>
+                      {src.last_checked_at && (
+                        <span>Checked: {new Date(src.last_checked_at).toLocaleString()}</span>
+                      )}
+                      {src.last_success_at && (
+                        <span>Last Success: {new Date(src.last_success_at).toLocaleString()}</span>
+                      )}
                       {src.feed_url && <span className="font-mono">{src.feed_url}</span>}
                     </div>
                   </div>

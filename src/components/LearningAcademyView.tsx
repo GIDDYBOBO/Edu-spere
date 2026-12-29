@@ -71,8 +71,8 @@ function downloadCertificateHtml(cert: CourseCertificate) {
 </head>
 <body>
   <div class="card">
-    <div class="eyebrow">EduSphere Nigeria · Verified Academic Certificate</div>
-    <h1>Certificate of Completion</h1>
+    <div class="eyebrow">EduSphere Nigeria · Provisional Off-Chain Demo Certificate</div>
+    <h1>Certificate of Completion (Preview)</h1>
     <p>This certifies that</p>
     <div class="name">${safeName}</div>
     ${safeSchool ? `<p style="font-family: system-ui, sans-serif; font-size: 14px; color: #334155;">${safeSchool}</p>` : ''}
@@ -132,6 +132,11 @@ export const LearningAcademyView: React.FC = () => {
     passed: boolean;
     eduAwarded: number;
     certificate?: CourseCertificate;
+    questionResults?: Record<string, boolean>;
+    attestationId?: string | null;
+    persistenceMode?: 'firestore_atomic' | 'in_memory_session_only';
+    persistenceStatus?: 'provisional_saved' | 'not_needed' | 'failed';
+    persistenceError?: string;
   } | null>(null);
   const [submittingCourse, setSubmittingCourse] = useState(false);
 
@@ -143,6 +148,11 @@ export const LearningAcademyView: React.FC = () => {
     passed: boolean;
     eduAwarded: number;
     alreadyClaimed: boolean;
+    questionResults?: Record<string, boolean>;
+    attestationId?: string | null;
+    persistenceMode?: 'firestore_atomic' | 'in_memory_session_only';
+    persistenceStatus?: 'provisional_saved' | 'not_needed' | 'failed';
+    persistenceError?: string;
   } | null>(null);
   const [submittingQuiz, setSubmittingQuiz] = useState(false);
 
@@ -249,8 +259,9 @@ export const LearningAcademyView: React.FC = () => {
     if (isAuthenticated) {
       try {
         await markCourseLessonCompleteInFirestore(course, lessonId, currentUser.id);
-      } catch {
-        // non-fatal progress error
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Unable to sync lesson progress to Cloud Firestore.';
+        showToast(`Lesson advanced locally, but cloud sync failed (${msg}).`, 'warning');
       }
     }
     if (nextIdx < course.lessons.length) {
@@ -278,35 +289,61 @@ export const LearningAcademyView: React.FC = () => {
         completedLessonIds,
       });
 
-      const res = await completeCourseAndIssueCertificate(
-        activeCourse,
-        serverGrade.scorePercent,
-        currentUser
-      );
-      setCourseQuizResult({
-        scorePercent: serverGrade.scorePercent,
-        passed: res.passed,
-        eduAwarded: res.eduAwarded,
-        certificate: res.certificate,
-      });
-      if (res.passed && res.eduAwarded > 0) {
-        showToast(
-          `Passed (${serverGrade.scorePercent}%)! Server-attested assessment recorded, certificate issued & +${res.eduAwarded} EDU!`,
-          'success'
+      try {
+        const res = await completeCourseAndIssueCertificate(
+          activeCourse,
+          serverGrade,
+          currentUser
         );
-      } else if (res.passed) {
+        setCourseQuizResult({
+          scorePercent: serverGrade.scorePercent,
+          passed: res.passed,
+          eduAwarded: res.eduAwarded,
+          certificate: res.certificate,
+          questionResults: serverGrade.questionResults,
+          attestationId: serverGrade.attestation?.attestationId || null,
+          persistenceMode: serverGrade.persistenceMode,
+          persistenceStatus: res.passed ? 'provisional_saved' : 'not_needed',
+        });
+        if (res.passed && res.eduAwarded > 0) {
+          showToast(
+            `Passed (${serverGrade.scorePercent}%)! Server-graded session attestation verified; provisional demo certificate & +${res.eduAwarded} EDU saved.`,
+            'success'
+          );
+        } else if (res.passed) {
+          showToast(
+            `Score ${serverGrade.scorePercent}% — Provisional demo certificate already recorded on your profile.`,
+            'info'
+          );
+        } else {
+          showToast(
+            `Scored ${serverGrade.scorePercent}%. You need ${activeCourse.passScorePercent}% to pass.`,
+            'warning'
+          );
+        }
+      } catch (persistErr: unknown) {
+        const errMsg =
+          persistErr instanceof Error
+            ? persistErr.message
+            : 'Unable to save provisional completion record to Firestore.';
+        // Never discard the student's server-graded score or attestation on persistence failure
+        setCourseQuizResult({
+          scorePercent: serverGrade.scorePercent,
+          passed: serverGrade.passed,
+          eduAwarded: 0,
+          questionResults: serverGrade.questionResults,
+          attestationId: serverGrade.attestation?.attestationId || null,
+          persistenceMode: serverGrade.persistenceMode,
+          persistenceStatus: 'failed',
+          persistenceError: errMsg,
+        });
         showToast(
-          `Score ${serverGrade.scorePercent}% — Course Certificate already verified on your profile.`,
-          'info'
-        );
-      } else {
-        showToast(
-          `Scored ${serverGrade.scorePercent}%. You need ${activeCourse.passScorePercent}% to earn your certificate.`,
+          `Server graded (${serverGrade.scorePercent}%), but provisional Firestore save failed: ${errMsg}`,
           'warning'
         );
       }
     } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : 'Unable to record assessment.', 'warning');
+      showToast(err instanceof Error ? err.message : 'Unable to grade assessment on server.', 'warning');
     } finally {
       setSubmittingCourse(false);
     }
@@ -328,35 +365,62 @@ export const LearningAcademyView: React.FC = () => {
         answers: quizAnswers,
       });
 
-      const res = await completePracticeQuizInFirestore(
-        activeQuiz,
-        serverGrade.scorePercent,
-        currentUser
-      );
-      setQuizResult({
-        scorePercent: serverGrade.scorePercent,
-        passed: res.passed,
-        eduAwarded: res.eduAwarded,
-        alreadyClaimed: res.alreadyClaimed,
-      });
-      if (res.passed && res.eduAwarded > 0) {
-        showToast(
-          `Quiz passed (${serverGrade.scorePercent}%)! Server-attested & +${res.eduAwarded} EDU credited to your wallet.`,
-          'success'
+      try {
+        const res = await completePracticeQuizInFirestore(
+          activeQuiz,
+          serverGrade,
+          currentUser
         );
-      } else if (res.passed && res.alreadyClaimed) {
+        setQuizResult({
+          scorePercent: serverGrade.scorePercent,
+          passed: res.passed,
+          eduAwarded: res.eduAwarded,
+          alreadyClaimed: res.alreadyClaimed,
+          questionResults: serverGrade.questionResults,
+          attestationId: serverGrade.attestation?.attestationId || null,
+          persistenceMode: serverGrade.persistenceMode,
+          persistenceStatus: res.passed ? 'provisional_saved' : 'not_needed',
+        });
+        if (res.passed && res.eduAwarded > 0) {
+          showToast(
+            `Quiz passed (${serverGrade.scorePercent}%)! Server-graded session attestation verified & +${res.eduAwarded} provisional EDU recorded.`,
+            'success'
+          );
+        } else if (res.passed && res.alreadyClaimed) {
+          showToast(
+            `Scored ${serverGrade.scorePercent}%! First-pass provisional EDU reward was previously claimed.`,
+            'info'
+          );
+        } else {
+          showToast(
+            `Scored ${serverGrade.scorePercent}%. Score ${activeQuiz.passScorePercent}%+ to earn +${activeQuiz.rewardEdu} provisional EDU.`,
+            'warning'
+          );
+        }
+      } catch (persistErr: unknown) {
+        const errMsg =
+          persistErr instanceof Error
+            ? persistErr.message
+            : 'Unable to save provisional quiz record to Firestore.';
+        // Preserve server-graded result instead of discarding it
+        setQuizResult({
+          scorePercent: serverGrade.scorePercent,
+          passed: serverGrade.passed,
+          eduAwarded: 0,
+          alreadyClaimed: false,
+          questionResults: serverGrade.questionResults,
+          attestationId: serverGrade.attestation?.attestationId || null,
+          persistenceMode: serverGrade.persistenceMode,
+          persistenceStatus: 'failed',
+          persistenceError: errMsg,
+        });
         showToast(
-          `Scored ${serverGrade.scorePercent}%! First-pass EDU reward was previously claimed.`,
-          'info'
-        );
-      } else {
-        showToast(
-          `Scored ${serverGrade.scorePercent}%. Score ${activeQuiz.passScorePercent}%+ to earn +${activeQuiz.rewardEdu} EDU.`,
+          `Server graded (${serverGrade.scorePercent}%), but provisional Firestore save failed: ${errMsg}`,
           'warning'
         );
       }
     } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : 'Could not save quiz score.', 'warning');
+      showToast(err instanceof Error ? err.message : 'Unable to grade quiz on server.', 'warning');
     } finally {
       setSubmittingQuiz(false);
     }
@@ -599,6 +663,17 @@ export const LearningAcademyView: React.FC = () => {
                           </div>
                           {showFeedback && (
                             <p className="text-[11px] text-slate-600 bg-white border border-slate-200 rounded p-2">
+                              {typeof courseQuizResult?.questionResults?.[q.id] === 'boolean' && (
+                                <span
+                                  className={`font-semibold mr-1.5 ${
+                                    courseQuizResult.questionResults[q.id]
+                                      ? 'text-emerald-700'
+                                      : 'text-red-700'
+                                  }`}
+                                >
+                                  [{courseQuizResult.questionResults[q.id] ? 'Server Verified: Correct' : 'Server Verified: Incorrect'}]
+                                </span>
+                              )}
                               <strong>Explanation:</strong> {q.explanation}
                             </p>
                           )}
@@ -610,22 +685,41 @@ export const LearningAcademyView: React.FC = () => {
                   {courseQuizResult && (
                     <div
                       className={`p-4 rounded-xl border text-xs space-y-3 ${
-                        courseQuizResult.passed
-                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                          : 'bg-amber-50 border-amber-200 text-amber-900'
+                        courseQuizResult.persistenceStatus === 'failed'
+                          ? 'bg-amber-50 border-amber-300 text-amber-950'
+                          : courseQuizResult.passed
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                            : 'bg-amber-50 border-amber-200 text-amber-900'
                       }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <strong className="text-sm">
-                          Assessment Score: {courseQuizResult.scorePercent}% —{' '}
-                          {courseQuizResult.passed ? 'PASSED & CERTIFIED' : 'Try Again'}
+                          Server-Graded Score: {courseQuizResult.scorePercent}% —{' '}
+                          {courseQuizResult.passed ? 'PASSED' : 'Try Again'}
                         </strong>
                         {courseQuizResult.eduAwarded > 0 && (
                           <span className="px-2.5 py-1 bg-white border border-emerald-300 rounded-md font-bold text-emerald-800">
-                            +{courseQuizResult.eduAwarded} EDU Credited
+                            +{courseQuizResult.eduAwarded} Provisional EDU
                           </span>
                         )}
                       </div>
+                      {courseQuizResult.attestationId && (
+                        <div className="text-[11px] font-mono text-emerald-800">
+                          Server-Graded Attestation ({courseQuizResult.persistenceMode === 'firestore_atomic' ? 'Firestore Durable' : 'In-Memory Session Only'}) · {courseQuizResult.attestationId}
+                        </div>
+                      )}
+                      {courseQuizResult.persistenceStatus === 'provisional_saved' && (
+                        <div className="text-[11px] text-slate-700 bg-white/80 border border-slate-200 rounded-md px-2.5 py-1.5">
+                          Provisional off-chain demo progress saved to Cloud Firestore preview storage (not an on-chain reward or accredited institution credential).
+                        </div>
+                      )}
+                      {courseQuizResult.persistenceStatus === 'failed' && (
+                        <div className="text-[11px] text-red-900 bg-red-50 border border-red-200 rounded-md px-2.5 py-1.5">
+                          <strong>Provisional Firestore Save Failed:</strong>{' '}
+                          {courseQuizResult.persistenceError || 'Could not write provisional progress to Firestore.'}{' '}
+                          Your server-graded score above has been preserved.
+                        </div>
+                      )}
                       {courseQuizResult.certificate && (
                         <div className="flex flex-wrap items-center gap-2">
                           <button
@@ -634,7 +728,7 @@ export const LearningAcademyView: React.FC = () => {
                             className="px-4 py-2 bg-slate-900 text-white rounded-lg font-semibold inline-flex items-center gap-1.5"
                           >
                             <Award className="w-4 h-4 text-teal-400" />
-                            <span>Open Official Certificate ({courseQuizResult.certificate.verificationCode})</span>
+                            <span>Open Provisional Certificate ({courseQuizResult.certificate.verificationCode})</span>
                           </button>
                         </div>
                       )}
@@ -946,6 +1040,17 @@ export const LearningAcademyView: React.FC = () => {
                         </div>
                         {showFeedback && (
                           <p className="text-[11px] text-slate-600 bg-white border border-slate-200 rounded p-2">
+                            {typeof quizResult?.questionResults?.[q.id] === 'boolean' && (
+                              <span
+                                className={`font-semibold mr-1.5 ${
+                                  quizResult.questionResults[q.id]
+                                    ? 'text-emerald-700'
+                                    : 'text-red-700'
+                                }`}
+                              >
+                                [{quizResult.questionResults[q.id] ? 'Server Verified: Correct' : 'Server Verified: Incorrect'}]
+                              </span>
+                            )}
                             <strong>Explanation:</strong> {q.explanation}
                           </p>
                         )}
@@ -955,20 +1060,41 @@ export const LearningAcademyView: React.FC = () => {
 
                   {quizResult && (
                     <div
-                      className={`p-4 rounded-xl border text-xs ${
-                        quizResult.passed
-                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                          : 'bg-amber-50 border-amber-200 text-amber-900'
+                      className={`p-4 rounded-xl border text-xs space-y-2 ${
+                        quizResult.persistenceStatus === 'failed'
+                          ? 'bg-amber-50 border-amber-300 text-amber-950'
+                          : quizResult.passed
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                            : 'bg-amber-50 border-amber-200 text-amber-900'
                       }`}
                     >
                       <strong className="text-sm block">
-                        Score: {quizResult.scorePercent}% —{' '}
+                        Server-Graded Score: {quizResult.scorePercent}% —{' '}
                         {quizResult.passed
                           ? quizResult.eduAwarded > 0
-                            ? `Passed! +${quizResult.eduAwarded} EDU awarded.`
-                            : 'Passed! (Reward already claimed on previous pass)'
+                            ? `Passed! +${quizResult.eduAwarded} provisional EDU recorded.`
+                            : quizResult.persistenceStatus === 'failed'
+                              ? 'Passed (Server Graded — Provisional Save Pending)'
+                              : 'Passed! (Provisional reward already claimed on previous pass)'
                           : `Need ${activeQuiz.passScorePercent}%+ to pass.`}
                       </strong>
+                      {quizResult.attestationId && (
+                        <div className="text-[11px] font-mono text-emerald-800">
+                          Server-Graded Attestation ({quizResult.persistenceMode === 'firestore_atomic' ? 'Firestore Durable' : 'In-Memory Session Only'}) · {quizResult.attestationId}
+                        </div>
+                      )}
+                      {quizResult.persistenceStatus === 'provisional_saved' && (
+                        <div className="text-[11px] text-slate-700 bg-white/80 border border-slate-200 rounded-md px-2.5 py-1.5">
+                          Provisional off-chain quiz completion saved to Cloud Firestore preview ledger.
+                        </div>
+                      )}
+                      {quizResult.persistenceStatus === 'failed' && (
+                        <div className="text-[11px] text-red-900 bg-red-50 border border-red-200 rounded-md px-2.5 py-1.5">
+                          <strong>Provisional Firestore Save Failed:</strong>{' '}
+                          {quizResult.persistenceError || 'Could not save quiz record to Firestore.'}{' '}
+                          Your server-graded score above has been preserved.
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1113,7 +1239,7 @@ export const LearningAcademyView: React.FC = () => {
                   </p>
                 ) : userCertificates.length === 0 ? (
                   <p className="text-xs text-slate-600">
-                    You have not earned a certificate yet. Complete any course assessment with 70%+ to receive your official certificate and EDU reward.
+                    You have not earned a certificate yet. Complete any course assessment with 70%+ to receive a provisional off-chain demo certificate and EDU reward.
                   </p>
                 ) : (
                   <div className="space-y-3">
@@ -1158,10 +1284,10 @@ export const LearningAcademyView: React.FC = () => {
             <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 text-xs">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="w-5 h-5 text-teal-700" />
-                <h3 className="text-sm font-bold text-slate-900">Verify a Certificate</h3>
+                <h3 className="text-sm font-bold text-slate-900">Lookup Demo Certificate</h3>
               </div>
               <p className="text-slate-600 leading-relaxed">
-                Enter an official EduSphere verification code (e.g. <span className="font-mono">EDU-CERT-...</span>) to confirm authenticity in Cloud Firestore.
+                Enter an EduSphere preview code (e.g. <span className="font-mono">EDU-CERT-...</span>) to inspect its provisional record in Cloud Firestore preview storage.
               </p>
               <form onSubmit={handleVerifyLookup} className="space-y-2">
                 <div className="relative">
@@ -1179,7 +1305,7 @@ export const LearningAcademyView: React.FC = () => {
                   disabled={lookupLoading}
                   className="w-full py-2 bg-teal-700 hover:bg-teal-800 text-white font-semibold rounded-lg"
                 >
-                  {lookupLoading ? 'Checking Firestore...' : 'Verify Credential'}
+                  {lookupLoading ? 'Checking Firestore...' : 'Lookup Record'}
                 </button>
               </form>
 
@@ -1193,7 +1319,7 @@ export const LearningAcademyView: React.FC = () => {
                 <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-lg space-y-1">
                   <div className="font-bold flex items-center gap-1">
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>Authentic Credential Verified</span>
+                    <span>Provisional Demo Record Found</span>
                   </div>
                   <div><strong>Recipient:</strong> {lookupResult.recipientName}</div>
                   {lookupResult.schoolName && <div><strong>School:</strong> {lookupResult.schoolName}</div>}
@@ -1220,7 +1346,7 @@ export const LearningAcademyView: React.FC = () => {
 
             <div className="text-center space-y-2">
               <div className="text-xs font-bold uppercase tracking-widest text-teal-700">
-                EduSphere Nigeria · Verified Academic Credential
+                EduSphere Nigeria · Provisional Off-Chain Demo Certificate
               </div>
               <h2 className="text-2xl sm:text-3xl font-serif font-bold text-slate-900">
                 Certificate of Completion

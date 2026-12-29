@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { LEARNING_COURSES, PRACTICE_QUIZZES } from '../src/data/learningData';
+import { resolveProjectRoot } from './appPaths.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -12,6 +13,9 @@ const __dirname = path.dirname(__filename);
 // Per-process preview fallback secret when LEARNING_ATTESTATION_SECRET is unset.
 // Live on-chain issuance strictly requires durable secret management + Firestore IAM.
 const EPHEMERAL_ATTESTATION_SECRET = crypto.randomBytes(32).toString('hex');
+
+// Default attestation lifetime before expiry enforcement (12 hours).
+export const DEFAULT_ATTESTATION_TTL_MS = 12 * 60 * 60 * 1000;
 
 export type LearningAssessmentType = 'course_assessment' | 'practice_quiz';
 
@@ -33,6 +37,8 @@ export interface ServerAttestedLearningRecord {
   completedLessonsCount: number;
   requiredLessonsCount: number;
   verifiedAt: string;
+  expiresAt: string;
+  nonce: string;
   source: 'server_graded_assessment';
   attestationSignature: string;
   durablePersisted: boolean;
@@ -48,6 +54,46 @@ export interface LearningAttestationStoreAdapter {
     canonicalActivityId: string
   ): Promise<ServerAttestedLearningRecord | null>;
 }
+
+export interface ConsumedAttestationNonceStore {
+  has(nonceKey: string, nowMs?: number): boolean;
+  consume(nonceKey: string, expiresAtMs: number, nowMs?: number): void;
+}
+
+export function createInMemoryConsumedNonceStore(maxEntries = 5000): ConsumedAttestationNonceStore {
+  const consumed = new Map<string, number>();
+
+  const prune = (nowMs: number) => {
+    for (const [key, exp] of consumed.entries()) {
+      if (exp <= nowMs) {
+        consumed.delete(key);
+      }
+    }
+    while (consumed.size > maxEntries) {
+      const oldestKey = consumed.keys().next().value;
+      if (oldestKey === undefined) break;
+      consumed.delete(oldestKey);
+    }
+  };
+
+  return {
+    has(nonceKey: string, nowMs = Date.now()): boolean {
+      const exp = consumed.get(nonceKey);
+      if (exp === undefined) return false;
+      if (exp <= nowMs) {
+        consumed.delete(nonceKey);
+        return false;
+      }
+      return true;
+    },
+    consume(nonceKey: string, expiresAtMs: number, nowMs = Date.now()): void {
+      prune(nowMs);
+      consumed.set(nonceKey, expiresAtMs);
+    },
+  };
+}
+
+const defaultSessionNonceStore = createInMemoryConsumedNonceStore();
 
 function getAttestationSecret(): { configured: boolean; key: string } {
   const envKey = String(process.env.LEARNING_ATTESTATION_SECRET || '').trim();
@@ -68,13 +114,22 @@ function buildAttestationCanonicalPayload(
     `v=${record.attestationVersion}`,
     `id=${record.attestationId}`,
     `uid=${record.uid}`,
+    `type=${record.assessmentType}`,
     `kind=${record.activityKind}`,
     `act=${record.canonicalActivityId}`,
+    `cat=${record.catalogActivityId}`,
+    `title=${record.title}`,
+    `correct=${record.correctCount}`,
+    `total=${record.totalQuestions}`,
     `score=${record.scorePercent}`,
     `passMark=${record.passScorePercent}`,
     `passed=${record.passed ? '1' : '0'}`,
     `units=${record.serverAuthoritativeRewardUnits}`,
+    `doneLessons=${record.completedLessonsCount}`,
+    `reqLessons=${record.requiredLessonsCount}`,
     `at=${record.verifiedAt}`,
+    `exp=${record.expiresAt}`,
+    `nonce=${record.nonce}`,
     `src=${record.source}`,
   ].join('|');
 }
@@ -94,6 +149,12 @@ export function verifyLearningAttestationSignature(
 ): boolean {
   if (
     !record ||
+    typeof record !== 'object' ||
+    record.attestationVersion !== 1 ||
+    typeof record.nonce !== 'string' ||
+    !/^[0-9a-f]{32,64}$/i.test(record.nonce) ||
+    typeof record.expiresAt !== 'string' ||
+    !Number.isFinite(Date.parse(record.expiresAt)) ||
     typeof record.attestationSignature !== 'string' ||
     !/^[0-9a-f]{64}$/i.test(record.attestationSignature)
   ) {
@@ -126,7 +187,7 @@ export function loadFirebaseAdminProjectMeta(): {
   databaseId: string;
 } {
   try {
-    const cfgPath = path.resolve(__dirname, '..', 'firebase-applet-config.json');
+    const cfgPath = path.resolve(resolveProjectRoot(__dirname), 'firebase-applet-config.json');
     if (fs.existsSync(cfgPath)) {
       const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
         projectId?: string;
@@ -304,6 +365,8 @@ export async function submitAndAttestLearningAssessment(params: {
   answers: unknown;
   completedLessonIds?: unknown;
   store?: LearningAttestationStoreAdapter;
+  nowMs?: number;
+  ttlMs?: number;
 }): Promise<
   | {
       ok: true;
@@ -434,8 +497,15 @@ export async function submitAndAttestLearningAssessment(params: {
       ? createFirestoreLearningAttestationStore()
       : defaultSessionAttestationStore);
 
-  let savedAttestation: ServerAttestedLearningRecord | null = null;
+  let responseAttestation: ServerAttestedLearningRecord | null = null;
   if (passed) {
+    const issuedAtMs =
+      typeof params.nowMs === 'number' && Number.isFinite(params.nowMs) ? params.nowMs : Date.now();
+    const effectiveTtlMs =
+      typeof params.ttlMs === 'number' && Number.isFinite(params.ttlMs) && params.ttlMs > 0
+        ? params.ttlMs
+        : DEFAULT_ATTESTATION_TTL_MS;
+
     const attestationId = sanitizeFirestoreDocId(`${cleanedUid}__${canonicalActivityId}`);
     const unsignedPayload: Omit<
       ServerAttestedLearningRecord,
@@ -458,15 +528,24 @@ export async function submitAndAttestLearningAssessment(params: {
       serverAuthoritativeRewardUnits,
       completedLessonsCount,
       requiredLessonsCount,
-      verifiedAt: new Date().toISOString(),
+      verifiedAt: new Date(issuedAtMs).toISOString(),
+      expiresAt: new Date(issuedAtMs + effectiveTtlMs).toISOString(),
+      nonce: crypto.randomBytes(16).toString('hex'),
       source: 'server_graded_assessment',
     };
     const attestationSignature = signLearningAttestationRecord(unsignedPayload);
+    const signedRecord = {
+      ...unsignedPayload,
+      attestationSignature,
+    };
     try {
-      savedAttestation = await activeStore.savePassedAttestation({
-        ...unsignedPayload,
-        attestationSignature,
-      });
+      const saved = await activeStore.savePassedAttestation(signedRecord);
+      // Always issue this submission's unique signed attestation (with fresh nonce) to the caller
+      // while preserving highest-score durability inside activeStore.
+      responseAttestation = {
+        ...signedRecord,
+        durablePersisted: saved.durablePersisted,
+      };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to persist server attestation.';
       return {
@@ -487,9 +566,206 @@ export async function submitAndAttestLearningAssessment(params: {
     passed,
     questionResults,
     canonicalActivityId,
-    attestation: savedAttestation,
+    attestation: responseAttestation,
     persistenceMode:
       activeStore.kind === 'firestore_atomic' ? 'firestore_atomic' : 'in_memory_session_only',
+  };
+}
+
+export type AttestationRejectionCode =
+  | 'unauthenticated'
+  | 'malformed_record'
+  | 'invalid_signature'
+  | 'uid_mismatch'
+  | 'activity_mismatch'
+  | 'catalog_mismatch'
+  | 'not_passed'
+  | 'threshold_not_met'
+  | 'invalid_expiry'
+  | 'expired'
+  | 'replayed_attestation';
+
+export function verifySubmittedLearningAttestation(params: {
+  record: unknown;
+  expectedUid: string;
+  expectedCanonicalActivityId?: string;
+  expectedPassScorePercent?: number;
+  nowMs?: number;
+  consumeNonce?: boolean;
+  nonceStore?: ConsumedAttestationNonceStore;
+}):
+  | {
+      ok: true;
+      status: 200;
+      record: ServerAttestedLearningRecord;
+      authority: 'server_hmac_sha256';
+      persistenceMode: 'firestore_atomic' | 'in_memory_session_only';
+    }
+  | {
+      ok: false;
+      status: number;
+      code: AttestationRejectionCode;
+      error: string;
+    } {
+  const cleanedUid = String(params.expectedUid || '').trim();
+  if (!cleanedUid) {
+    return {
+      ok: false,
+      status: 401,
+      code: 'unauthenticated',
+      error: 'Authenticated user UID is required to verify a learning attestation.',
+    };
+  }
+
+  const raw = params.record;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'malformed_record',
+      error: 'Attestation payload must be a structured object.',
+    };
+  }
+
+  const candidate = raw as ServerAttestedLearningRecord;
+
+  // Cryptographic HMAC-SHA256 verification using server-only secret + constant-time compare
+  if (!verifyLearningAttestationSignature(candidate)) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'invalid_signature',
+      error: 'Cryptographic HMAC-SHA256 signature verification failed (tampered or forged attestation).',
+    };
+  }
+
+  if (candidate.uid !== cleanedUid) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'uid_mismatch',
+      error: 'Attestation user ID does not match the authenticated session UID.',
+    };
+  }
+
+  if (
+    params.expectedCanonicalActivityId &&
+    candidate.canonicalActivityId !== params.expectedCanonicalActivityId
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'activity_mismatch',
+      error: `Attestation activity ID mismatch: expected "${params.expectedCanonicalActivityId}", received "${candidate.canonicalActivityId}".`,
+    };
+  }
+
+  // Cross-check against authoritative catalog parameters
+  if (candidate.assessmentType === 'course_assessment') {
+    const course = LEARNING_COURSES.find((c) => c.id === candidate.catalogActivityId);
+    if (
+      !course ||
+      candidate.canonicalActivityId !== `course:${course.id}` ||
+      candidate.activityKind !== 'course_completion' ||
+      candidate.passScorePercent !== course.passScorePercent ||
+      candidate.serverAuthoritativeRewardUnits !== course.rewardEdu
+    ) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'catalog_mismatch',
+        error: 'Course attestation fields do not match the authoritative EduSphere catalog.',
+      };
+    }
+  } else if (candidate.assessmentType === 'practice_quiz') {
+    const quiz = PRACTICE_QUIZZES.find((q) => q.id === candidate.catalogActivityId);
+    if (
+      !quiz ||
+      candidate.canonicalActivityId !== `quiz:${quiz.id}` ||
+      candidate.activityKind !== 'quiz_completion' ||
+      candidate.passScorePercent !== quiz.passScorePercent ||
+      candidate.serverAuthoritativeRewardUnits !== quiz.rewardEdu
+    ) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'catalog_mismatch',
+        error: 'Practice quiz attestation fields do not match the authoritative EduSphere catalog.',
+      };
+    }
+  } else {
+    return {
+      ok: false,
+      status: 403,
+      code: 'catalog_mismatch',
+      error: 'Unsupported assessment type in attestation record.',
+    };
+  }
+
+  if (!candidate.passed || candidate.scorePercent < candidate.passScorePercent) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'not_passed',
+      error: 'Attestation record does not represent a passing assessment score.',
+    };
+  }
+
+  if (
+    typeof params.expectedPassScorePercent === 'number' &&
+    candidate.scorePercent < params.expectedPassScorePercent
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'threshold_not_met',
+      error: `Attested score (${candidate.scorePercent}%) does not satisfy required threshold (${params.expectedPassScorePercent}%).`,
+    };
+  }
+
+  const nowMs =
+    typeof params.nowMs === 'number' && Number.isFinite(params.nowMs) ? params.nowMs : Date.now();
+  const issuedMs = Date.parse(candidate.verifiedAt);
+  const expMs = Date.parse(candidate.expiresAt);
+  if (!Number.isFinite(issuedMs) || !Number.isFinite(expMs) || expMs <= issuedMs) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'invalid_expiry',
+      error: 'Attestation contains invalid issuance or expiration timestamps.',
+    };
+  }
+
+  if (nowMs > expMs) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'expired',
+      error: 'Learning attestation has expired. Please re-submit the assessment for a fresh server attestation.',
+    };
+  }
+
+  const nonceStore = params.nonceStore || defaultSessionNonceStore;
+  const nonceKey = sanitizeFirestoreDocId(`${candidate.uid}__${candidate.attestationId}__${candidate.nonce}`);
+  if (nonceStore.has(nonceKey, nowMs)) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'replayed_attestation',
+      error: 'This learning attestation nonce has already been verified and cannot be replayed.',
+    };
+  }
+
+  if (params.consumeNonce !== false) {
+    nonceStore.consume(nonceKey, expMs, nowMs);
+  }
+
+  return {
+    ok: true,
+    status: 200,
+    record: candidate,
+    authority: 'server_hmac_sha256',
+    persistenceMode: getActiveLearningAttestationPersistenceMode().mode,
   };
 }
 
@@ -498,6 +774,7 @@ export async function getVerifiedServerLearningAttestation(params: {
   canonicalActivityId: string;
   requiredPassScorePercent: number;
   store?: LearningAttestationStoreAdapter;
+  nowMs?: number;
 }): Promise<{
   verified: boolean;
   reason: string;
@@ -548,6 +825,17 @@ export async function getVerifiedServerLearningAttestation(params: {
     return {
       verified: false,
       reason: 'Learning attestation ownership or activity identifier mismatch.',
+      record: null,
+    };
+  }
+
+  const nowMs =
+    typeof params.nowMs === 'number' && Number.isFinite(params.nowMs) ? params.nowMs : Date.now();
+  const expMs = Date.parse(record.expiresAt);
+  if (!Number.isFinite(expMs) || nowMs > expMs) {
+    return {
+      verified: false,
+      reason: 'Server learning attestation has expired. Re-submit the assessment to obtain a fresh attestation.',
       record: null,
     };
   }
